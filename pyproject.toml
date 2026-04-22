@@ -4,13 +4,17 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tfycmep"
-version = "0.1.0"
-description = "Telegram bot that converts incoming formatted messages with custom emoji into Telegram HTML."
+version = "0.2.0"
+description = "Telegram webhook bot for Cloudflare Workers that converts formatted messages with custom emoji into Telegram HTML."
 readme = "README.md"
 license = { file = "LICENSE" }
-requires-python = ">=3.11"
-dependencies = [
-    "telethon>=1.43.2",
+requires-python = ">=3.12"
+dependencies = []
+
+[dependency-groups]
+dev = [
+    "workers-py",
+    "workers-runtime-sdk",
 ]
 
 [tool.setuptools.packages.find]

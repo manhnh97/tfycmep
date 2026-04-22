@@ -1,79 +1,133 @@
 # tfycmep
 
-Small Telegram bot built with Telethon. It listens for incoming messages that contain custom emoji and replies with the equivalent Telegram HTML.
+Telegram webhook bot for Cloudflare Workers. It listens for Telegram Bot API updates, detects messages that contain custom emoji, and replies with the raw Telegram HTML representation of the original message.
+
+## What changed
+
+This project no longer runs as a long-lived Telethon client. It now runs as a Cloudflare Python Worker that receives updates over HTTPS through Telegram webhooks.
 
 ## Features
 
+- Runs on Cloudflare Workers using the Python Workers runtime.
 - Replies only when a message contains at least one custom emoji.
-- Preserves supported Telegram formatting when converting to HTML.
-- Exposes `/start` and `/help` bot commands.
-- Defaults logging to `WARNING` to keep runtime noise low.
+- Supports `/start` and `/help`.
+- Points support questions to `@manhjisme`.
+- Preserves common Telegram formatting when converting entities to HTML.
 
-## Requirements
+## Runtime requirements
 
-- Python 3.11 or newer
-- A Telegram API ID and API hash
-- A bot token from BotFather
+- Cloudflare account with Workers enabled
+- Telegram bot token from BotFather
+- Python 3.12 or newer for local tooling
+- Node.js and `uv` for local Worker development and deploy tooling
 
-## Installation
+## Project files
+
+- `wrangler.toml` defines the Worker entrypoint and compatibility settings.
+- `tfycmep/worker.py` handles webhook requests and Telegram replies.
+- `tfycmep/render.py` converts Bot API entities into Telegram HTML.
+
+## Local setup
+
+Install project dependencies:
 
 ```bash
-pip install -e .
+uv sync
 ```
 
-## Configuration
-
-The app reads configuration from environment variables and also loads values from a local `.env` file when present.
-
-Required variables:
-
-- `API_ID`
-- `API_HASH`
-- `BOT_TOKEN`
-
-Optional variables:
-
-- `SESSION_FILE` default: `tfycmep_bot.session`
-- `LOG_LEVEL` default: `WARNING`
-
-Example `.env`:
+For local secrets, copy `.dev.vars.example` to `.dev.vars` and fill in real values:
 
 ```env
-API_ID=123456
-API_HASH=your_api_hash
 BOT_TOKEN=123456:telegram_bot_token
-SESSION_FILE=tfycmep_bot.session
-LOG_LEVEL=WARNING
+TELEGRAM_WEBHOOK_SECRET=replace-with-a-random-secret
 ```
 
-## Run
+Run the Worker locally:
 
 ```bash
-python -m tfycmep
+uv run pywrangler dev
 ```
 
-You can also override configuration on the command line:
+The default webhook path is `/telegram`.
+
+## Cloudflare configuration
+
+`wrangler.toml` defines one non-secret variable:
+
+- `WEBHOOK_PATH` default: `/telegram`
+
+Set the required secrets in Cloudflare:
 
 ```bash
-python -m tfycmep --api-id 123456 --api-hash your_api_hash --bot-token 123456:telegram_bot_token
+uv run pywrangler secret put BOT_TOKEN
+uv run pywrangler secret put TELEGRAM_WEBHOOK_SECRET
 ```
 
-## Bot Commands
+Deploy the Worker:
 
-- `/start` shows a short introduction.
-- `/help` shows usage instructions.
-- Questions are directed to `@manhjisme`.
+```bash
+uv run pywrangler deploy
+```
+
+## Workers Builds settings
+
+If you use the Cloudflare Git import screen, use these values:
+
+- Build command: `python -m pip install uv && uv sync`
+- Deploy command: `uv run pywrangler deploy`
+
+The Worker name in Cloudflare should match the `name` field in `wrangler.toml`.
+
+## Telegram webhook setup
+
+After the Worker is deployed, register the webhook with Telegram. Replace the placeholders with your real values:
+
+```bash
+curl -X POST "https://api.telegram.org/bot<BOT_TOKEN>/setWebhook" \
+  -H "Content-Type: application/json" \
+  -d "{\"url\":\"https://<your-worker-domain>/telegram\",\"secret_token\":\"<TELEGRAM_WEBHOOK_SECRET>\"}"
+```
+
+Register the bot commands so Telegram shows `/start` and `/help` in the command menu:
+
+```bash
+curl -X POST "https://api.telegram.org/bot<BOT_TOKEN>/setMyCommands" \
+  -H "Content-Type: application/json" \
+  -d "{\"commands\":[{\"command\":\"start\",\"description\":\"Show bot introduction\"},{\"command\":\"help\",\"description\":\"Show usage instructions\"}]}"
+```
 
 ## Behavior
 
-When a message contains custom emoji, the bot converts the original message into Telegram HTML and replies with the rendered HTML string. Messages without custom emoji are ignored.
+- `/start` shows a short introduction and points users to `@manhjisme`.
+- `/help` shows usage instructions and points users to `@manhjisme`.
+- Messages without custom emoji are ignored.
+- Messages with custom emoji are converted to a Telegram HTML string and sent back as plain text.
 
-The renderer currently supports common Telegram entities including bold, italic, underline, strikethrough, spoiler, inline code, code blocks, blockquotes, links, mentions, email links, and custom emoji tags.
+Supported entity conversions currently include:
 
-## Development Notes
+- `bold`
+- `italic`
+- `underline`
+- `strikethrough`
+- `spoiler`
+- `code`
+- `pre`
+- `blockquote`
+- `expandable_blockquote`
+- `email`
+- `phone_number`
+- `url`
+- `text_link`
+- `text_mention`
+- `custom_emoji`
 
-- Session files and local secrets are excluded via `.gitignore`.
-- Runtime logs are expected to start at `WARNING` unless `LOG_LEVEL` is overridden.
+## Tests
+
+Run the renderer tests with:
+
+```bash
+python -m unittest discover -s tests
+```
 
 ## License
 

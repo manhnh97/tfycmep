@@ -2,57 +2,38 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from html import escape
-from typing import Iterable, Sequence
-
-from telethon.helpers import add_surrogate, del_surrogate, within_surrogate
-from telethon.tl import TLObject
-from telethon.tl.types import (
-    MessageEntityBlockquote,
-    MessageEntityBold,
-    MessageEntityCode,
-    MessageEntityCustomEmoji,
-    MessageEntityEmail,
-    MessageEntityItalic,
-    MessageEntityMentionName,
-    MessageEntityPre,
-    MessageEntitySpoiler,
-    MessageEntityStrike,
-    MessageEntityTextUrl,
-    MessageEntityUnderline,
-    MessageEntityUrl,
-    TypeMessageEntity,
-)
+from typing import Any, Iterable, Mapping, Sequence
 
 
+BotApiEntity = Mapping[str, Any]
 Formatter = tuple[str, str]
 
 
 @dataclass(frozen=True)
 class CustomEmojiOccurrence:
-    custom_emoji_id: int
+    custom_emoji_id: str
     text: str
     html_tag: str
 
 
-def entities_to_html(text: str, entities: Iterable[TypeMessageEntity] | None) -> str:
+def entities_to_html(text: str, entities: Iterable[BotApiEntity] | None) -> str:
     if not text:
         return ""
-    if not entities:
-        return escape(text)
 
-    if isinstance(entities, TLObject):
-        entities = (entities,)
+    entity_list = list(entities or [])
+    if not entity_list:
+        return escape(text)
 
     surrogate_text = add_surrogate(text)
     insert_at: list[tuple[int, int, str]] = []
 
-    for index, entity in enumerate(entities):
+    for index, entity in enumerate(entity_list):
         delimiter = _delimiter_for(entity, surrogate_text)
         if not delimiter:
             continue
 
-        start = entity.offset
-        end = entity.offset + entity.length
+        start = int(entity["offset"])
+        end = start + int(entity["length"])
         insert_at.append((start, index, delimiter[0]))
         insert_at.append((end, -index, delimiter[1]))
 
@@ -81,35 +62,37 @@ def entities_to_html(text: str, entities: Iterable[TypeMessageEntity] | None) ->
 
 def extract_custom_emoji(
     text: str,
-    entities: Iterable[TypeMessageEntity] | None,
+    entities: Iterable[BotApiEntity] | None,
 ) -> list[CustomEmojiOccurrence]:
-    if not text or not entities:
+    entity_list = list(entities or [])
+    if not text or not entity_list:
         return []
-
-    if isinstance(entities, TLObject):
-        entities = (entities,)
 
     surrogate_text = add_surrogate(text)
     results: list[CustomEmojiOccurrence] = []
-    for entity in entities:
-        if not isinstance(entity, MessageEntityCustomEmoji):
+    for entity in entity_list:
+        if entity.get("type") != "custom_emoji":
             continue
 
-        start = entity.offset
-        end = entity.offset + entity.length
+        start = int(entity["offset"])
+        end = start + int(entity["length"])
         emoji_text = del_surrogate(surrogate_text[start:end])
+        custom_emoji_id = str(entity.get("custom_emoji_id", ""))
         results.append(
             CustomEmojiOccurrence(
-                custom_emoji_id=entity.document_id,
+                custom_emoji_id=custom_emoji_id,
                 text=emoji_text,
-                html_tag=f'<tg-emoji emoji-id="{entity.document_id}">{escape(emoji_text)}</tg-emoji>',
+                html_tag=(
+                    f'<tg-emoji emoji-id="{escape(custom_emoji_id, quote=True)}">'
+                    f"{escape(emoji_text)}</tg-emoji>"
+                ),
             )
         )
 
     return results
 
 
-def build_reply(text: str, entities: Iterable[TypeMessageEntity] | None) -> str:
+def build_reply(text: str, entities: Iterable[BotApiEntity] | None) -> str:
     return entities_to_html(text, entities)
 
 
@@ -141,44 +124,93 @@ def split_reply(text: str, limit: int = 4000) -> Sequence[str]:
     return parts
 
 
-def _delimiter_for(entity: TypeMessageEntity, surrogate_text: str) -> Formatter | None:
-    if isinstance(entity, MessageEntityBold):
+def add_surrogate(text: str) -> str:
+    pieces: list[str] = []
+    for character in text:
+        code_point = ord(character)
+        if code_point < 0x10000:
+            pieces.append(character)
+            continue
+
+        code_point -= 0x10000
+        pieces.append(chr(0xD800 + (code_point >> 10)))
+        pieces.append(chr(0xDC00 + (code_point & 0x3FF)))
+
+    return "".join(pieces)
+
+
+def del_surrogate(text: str) -> str:
+    return text.encode("utf-16-le", "surrogatepass").decode("utf-16-le")
+
+
+def within_surrogate(text: str, index: int) -> bool:
+    if index <= 0 or index >= len(text):
+        return False
+
+    return _is_high_surrogate(text[index - 1]) and _is_low_surrogate(text[index])
+
+
+def _delimiter_for(entity: BotApiEntity, surrogate_text: str) -> Formatter | None:
+    entity_type = entity.get("type")
+
+    if entity_type == "bold":
         return ("<strong>", "</strong>")
-    if isinstance(entity, MessageEntityItalic):
+    if entity_type == "italic":
         return ("<em>", "</em>")
-    if isinstance(entity, MessageEntityUnderline):
+    if entity_type == "underline":
         return ("<u>", "</u>")
-    if isinstance(entity, MessageEntityStrike):
+    if entity_type == "strikethrough":
         return ("<del>", "</del>")
-    if isinstance(entity, MessageEntitySpoiler):
+    if entity_type == "spoiler":
         return ("<tg-spoiler>", "</tg-spoiler>")
-    if isinstance(entity, MessageEntityCode):
+    if entity_type == "code":
         return ("<code>", "</code>")
-    if isinstance(entity, MessageEntityBlockquote):
-        opening = "<blockquote expandable>" if entity.collapsed else "<blockquote>"
-        return (opening, "</blockquote>")
-    if isinstance(entity, MessageEntityPre):
-        if entity.language:
+    if entity_type == "blockquote":
+        return ("<blockquote>", "</blockquote>")
+    if entity_type == "expandable_blockquote":
+        return ("<blockquote expandable>", "</blockquote>")
+    if entity_type == "pre":
+        language = entity.get("language")
+        if language:
             return (
-                f"<pre><code class=\"language-{escape(entity.language)}\">",
+                f'<pre><code class="language-{escape(str(language), quote=True)}">',
                 "</code></pre>",
             )
         return ("<pre><code>", "</code></pre>")
-    if isinstance(entity, MessageEntityEmail):
+    if entity_type == "email":
         text = _entity_text(surrogate_text, entity)
-        return (f"<a href=\"mailto:{escape(text)}\">", "</a>")
-    if isinstance(entity, MessageEntityUrl):
+        return (f'<a href="mailto:{escape(text, quote=True)}">', "</a>")
+    if entity_type == "phone_number":
         text = _entity_text(surrogate_text, entity)
-        return (f"<a href=\"{escape(text)}\">", "</a>")
-    if isinstance(entity, MessageEntityTextUrl):
-        return (f"<a href=\"{escape(entity.url)}\">", "</a>")
-    if isinstance(entity, MessageEntityMentionName):
-        return (f"<a href=\"tg://user?id={entity.user_id}\">", "</a>")
-    if isinstance(entity, MessageEntityCustomEmoji):
-        return (f"<tg-emoji emoji-id=\"{entity.document_id}\">", "</tg-emoji>")
+        return (f'<a href="tel:{escape(text, quote=True)}">', "</a>")
+    if entity_type == "url":
+        text = _entity_text(surrogate_text, entity)
+        return (f'<a href="{escape(text, quote=True)}">', "</a>")
+    if entity_type == "text_link":
+        return (f'<a href="{escape(str(entity.get("url", "")), quote=True)}">', "</a>")
+    if entity_type == "text_mention":
+        user = entity.get("user") or {}
+        user_id = user.get("id")
+        if user_id is not None:
+            return (f'<a href="tg://user?id={user_id}">', "</a>")
+    if entity_type == "custom_emoji":
+        custom_emoji_id = escape(str(entity.get("custom_emoji_id", "")), quote=True)
+        return (f'<tg-emoji emoji-id="{custom_emoji_id}">', "</tg-emoji>")
 
     return None
 
 
-def _entity_text(surrogate_text: str, entity: TypeMessageEntity) -> str:
-    return del_surrogate(surrogate_text[entity.offset : entity.offset + entity.length])
+def _entity_text(surrogate_text: str, entity: BotApiEntity) -> str:
+    start = int(entity["offset"])
+    end = start + int(entity["length"])
+    return del_surrogate(surrogate_text[start:end])
+
+
+def _is_high_surrogate(character: str) -> bool:
+    code_point = ord(character)
+    return 0xD800 <= code_point <= 0xDBFF
+
+
+def _is_low_surrogate(character: str) -> bool:
+    code_point = ord(character)
+    return 0xDC00 <= code_point <= 0xDFFF
