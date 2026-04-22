@@ -47,7 +47,7 @@ PRIVATE_CHAT_ONLY=true
 DAILY_REQUEST_LIMIT=0
 ```
 
-`DAILY_REQUEST_LIMIT=0` means unlimited. Set it to a positive integer to cap how many replies the bot sends per UTC day.
+`DAILY_REQUEST_LIMIT=0` means unlimited. Set it to a positive integer to cap how many replies the bot sends per Vietnam day (`Asia/Ho_Chi_Minh`).
 
 Run the Worker locally:
 
@@ -67,7 +67,7 @@ The default webhook path is `/telegram`.
 
 The Worker also binds one Durable Object:
 
-- `DAILY_QUOTA_LIMITER` stores the per-day reply counter used by `DAILY_REQUEST_LIMIT`
+- `DAILY_QUOTA_LIMITER` stores the persistent reply counter used by `DAILY_REQUEST_LIMIT`
 
 Set the required secrets in Cloudflare:
 
@@ -118,8 +118,9 @@ curl -X POST "https://api.telegram.org/bot<BOT_TOKEN>/setMyCommands" \
 - `/start` shows a short introduction and points users to `@manhjisme`.
 - `/help` shows usage instructions and points users to `@manhjisme`.
 - Non-private chats are ignored when `PRIVATE_CHAT_ONLY=true`.
-- If `DAILY_REQUEST_LIMIT` is greater than `0`, the bot stops replying after it reaches that many replies in a UTC day.
+- If `DAILY_REQUEST_LIMIT` is greater than `0`, the bot stops replying after it reaches that many replies in a Vietnam day (`Asia/Ho_Chi_Minh`).
 - The daily cap is applied to bot replies, not to incoming webhook deliveries.
+- The counter is stored in Durable Object storage and is reset automatically when the Vietnam date changes.
 - Messages without custom emoji are ignored.
 - Messages with custom emoji are converted to a Telegram HTML string and sent back as plain text.
 

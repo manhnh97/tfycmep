@@ -5,6 +5,8 @@ import { buildReply, extractCustomEmoji, splitReply } from "./render.js";
 const DEFAULT_WEBHOOK_PATH = "/telegram";
 const DEFAULT_PRIVATE_CHAT_ONLY = true;
 const DEFAULT_DAILY_REQUEST_LIMIT = 0;
+const DAILY_QUOTA_OBJECT_NAME = "daily-request-limit";
+const VIETNAM_TIME_ZONE = "Asia/Ho_Chi_Minh";
 const START_TEXT =
   "Send me a Telegram message that includes custom emoji and I will reply with the Telegram HTML version.\n\n" +
   "Use /help for details.\n" +
@@ -265,11 +267,13 @@ async function canUseReplyQuota(env) {
     return true;
   }
 
-  const dayKey = new Date().toISOString().slice(0, 10);
-  const stub = env.DAILY_QUOTA_LIMITER.getByName(dayKey);
+  const dayKey = formatDateKeyInTimeZone(new Date(), VIETNAM_TIME_ZONE);
+  const stub = env.DAILY_QUOTA_LIMITER.getByName(DAILY_QUOTA_OBJECT_NAME);
   const result = await stub.claim(limit);
   if (!result.allowed) {
-    console.warn(`Daily request limit reached for ${dayKey}: ${result.count}/${result.limit}`);
+    console.warn(
+      `Daily request limit reached for ${result.dayKey} (${VIETNAM_TIME_ZONE}): ${result.count}/${result.limit}`,
+    );
   }
   return result.allowed;
 }
@@ -302,6 +306,25 @@ function parseNonNegativeInteger(value, fallback) {
   return parsed;
 }
 
+function formatDateKeyInTimeZone(date, timeZone) {
+  const formatter = new Intl.DateTimeFormat("en", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  });
+  const parts = formatter.formatToParts(date);
+  const year = parts.find((part) => part.type === "year")?.value;
+  const month = parts.find((part) => part.type === "month")?.value;
+  const day = parts.find((part) => part.type === "day")?.value;
+
+  if (!year || !month || !day) {
+    throw new Error(`Unable to format date key for time zone ${timeZone}`);
+  }
+
+  return `${year}-${month}-${day}`;
+}
+
 function telegramWebhookResponse(payload) {
   return new Response(JSON.stringify({ method: "sendMessage", ...payload }), {
     status: 200,
@@ -327,20 +350,32 @@ export class DailyQuotaLimiter extends DurableObject {
   }
 
   async claim(limit) {
-    const current = Number((await this.ctx.storage.get("count")) || 0);
+    const todayKey = formatDateKeyInTimeZone(new Date(), VIETNAM_TIME_ZONE);
+    const storedDayKey = String((await this.ctx.storage.get("dayKey")) || "");
+    let current = Number((await this.ctx.storage.get("count")) || 0);
+
+    if (storedDayKey !== todayKey) {
+      current = 0;
+      await this.ctx.storage.put("dayKey", todayKey);
+      await this.ctx.storage.put("count", current);
+    }
+
     if (limit > 0 && current >= limit) {
       return {
         allowed: false,
         count: current,
+        dayKey: todayKey,
         limit,
       };
     }
 
     const nextCount = current + 1;
+    await this.ctx.storage.put("dayKey", todayKey);
     await this.ctx.storage.put("count", nextCount);
     return {
       allowed: true,
       count: nextCount,
+      dayKey: todayKey,
       limit,
     };
   }
