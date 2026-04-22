@@ -77,6 +77,7 @@ If you use the Cloudflare Git import screen, use these values:
 - Deploy command: `npx wrangler deploy`
 
 With `package.json` present, Cloudflare should detect Node and install dependencies automatically before running the deploy command.
+If Cloudflare auto-fills `npm run build`, that is also safe because `package.json` includes a no-op `build` script.
 
 The Worker name in Cloudflare should match the `name` field in `wrangler.toml`.
 
