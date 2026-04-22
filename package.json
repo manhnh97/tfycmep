@@ -1,0 +1,14 @@
+{
+  "name": "tfycmep",
+  "version": "0.3.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "deploy": "wrangler deploy",
+    "dev": "wrangler dev",
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "wrangler": "^4.84.1"
+  }
+}

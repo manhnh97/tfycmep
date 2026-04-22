@@ -4,11 +4,11 @@ Telegram webhook bot for Cloudflare Workers. It listens for Telegram Bot API upd
 
 ## What changed
 
-This project no longer runs as a long-lived Telethon client. It now runs as a Cloudflare Python Worker that receives updates over HTTPS through Telegram webhooks.
+This project no longer runs as a long-lived Telethon client and no longer depends on the Cloudflare Python Workers runtime. It now runs as a standard JavaScript Cloudflare Worker that receives updates over HTTPS through Telegram webhooks.
 
 ## Features
 
-- Runs on Cloudflare Workers using the Python Workers runtime.
+- Runs on standard Cloudflare Workers using JavaScript.
 - Replies only when a message contains at least one custom emoji.
 - Supports `/start` and `/help`.
 - Points support questions to `@manhjisme`.
@@ -18,21 +18,21 @@ This project no longer runs as a long-lived Telethon client. It now runs as a Cl
 
 - Cloudflare account with Workers enabled
 - Telegram bot token from BotFather
-- Python 3.12 or newer for local tooling
-- Node.js and `uv` for local Worker development and deploy tooling
+- Node.js 20 or newer for local tooling
 
 ## Project files
 
 - `wrangler.toml` defines the Worker entrypoint and compatibility settings.
-- `tfycmep/worker.py` handles webhook requests and Telegram replies.
-- `tfycmep/render.py` converts Bot API entities into Telegram HTML.
+- `src/index.js` handles webhook requests and Telegram replies.
+- `src/render.js` converts Bot API entities into Telegram HTML.
+- `package.json` defines the Wrangler-based dev and deploy workflow.
 
 ## Local setup
 
 Install project dependencies:
 
 ```bash
-uv sync
+npm install
 ```
 
 For local secrets, copy `.dev.vars.example` to `.dev.vars` and fill in real values:
@@ -45,7 +45,7 @@ TELEGRAM_WEBHOOK_SECRET=replace-with-a-random-secret
 Run the Worker locally:
 
 ```bash
-uv run pywrangler dev
+npx wrangler dev
 ```
 
 The default webhook path is `/telegram`.
@@ -59,22 +59,24 @@ The default webhook path is `/telegram`.
 Set the required secrets in Cloudflare:
 
 ```bash
-uv run pywrangler secret put BOT_TOKEN
-uv run pywrangler secret put TELEGRAM_WEBHOOK_SECRET
+npx wrangler secret put BOT_TOKEN
+npx wrangler secret put TELEGRAM_WEBHOOK_SECRET
 ```
 
 Deploy the Worker:
 
 ```bash
-uv run pywrangler deploy
+npx wrangler deploy
 ```
 
 ## Workers Builds settings
 
 If you use the Cloudflare Git import screen, use these values:
 
-- Build command: `python -m pip install uv && uv sync`
-- Deploy command: `uv run pywrangler deploy`
+- Build command: leave blank
+- Deploy command: `npx wrangler deploy`
+
+With `package.json` present, Cloudflare should detect Node and install dependencies automatically before running the deploy command.
 
 The Worker name in Cloudflare should match the `name` field in `wrangler.toml`.
 
@@ -123,10 +125,10 @@ Supported entity conversions currently include:
 
 ## Tests
 
-Run the renderer tests with:
+Run the JS renderer tests with:
 
 ```bash
-python -m unittest discover -s tests
+npm test
 ```
 
 ## License

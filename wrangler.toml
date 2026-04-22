@@ -1,7 +1,6 @@
 "$schema" = "./node_modules/wrangler/config-schema.json"
 name = "tfycmep"
-main = "tfycmep/worker.py"
-compatibility_flags = ["python_workers"]
+main = "src/index.js"
 compatibility_date = "2026-04-22"
 
 [vars]
