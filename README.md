@@ -11,7 +11,7 @@ This project no longer runs as a long-lived Telethon client and no longer depend
 - Runs on standard Cloudflare Workers using JavaScript.
 - Uses direct webhook replies for the first outgoing message to reduce extra Telegram API calls.
 - Filters to private chats by default.
-- Supports an optional daily reply cap.
+- Supports an optional daily reply cap backed by Durable Object storage.
 - Replies only when a message contains at least one custom emoji.
 - Supports `/start` and `/help`.
 - Points support questions to `@manhjisme`.
@@ -49,6 +49,15 @@ DAILY_REQUEST_LIMIT=0
 
 `DAILY_REQUEST_LIMIT=0` means unlimited. Set it to a positive integer to cap how many replies the bot sends per Vietnam day (`Asia/Ho_Chi_Minh`).
 
+Only these secrets/variables are used by the Worker:
+
+- `BOT_TOKEN`
+- `TELEGRAM_WEBHOOK_SECRET`
+- `PRIVATE_CHAT_ONLY`
+- `DAILY_REQUEST_LIMIT`
+
+`API_ID` and `API_HASH` are not used in this Cloudflare Worker version.
+
 Run the Worker locally:
 
 ```bash
@@ -82,6 +91,8 @@ Deploy the Worker:
 npx wrangler deploy
 ```
 
+After changing Worker variables or secrets in Cloudflare, trigger a new deployment so the running Worker picks up the updated values.
+
 ## Workers Builds settings
 
 If you use the Cloudflare Git import screen, use these values:
@@ -113,6 +124,43 @@ curl -X POST "https://api.telegram.org/bot<BOT_TOKEN>/setMyCommands" \
   -d "{\"commands\":[{\"command\":\"start\",\"description\":\"Show bot introduction\"},{\"command\":\"help\",\"description\":\"Show usage instructions\"}]}"
 ```
 
+## Quota and storage
+
+`DAILY_REQUEST_LIMIT` is a global daily reply cap for the bot.
+
+- The counter is stored in Cloudflare Durable Object storage.
+- The stored fields are the current Vietnam date key and the current reply count.
+- The limit is checked only for replies the bot sends, not for incoming webhook deliveries.
+- The counter resets automatically when the Vietnam date changes (`Asia/Ho_Chi_Minh`).
+- A normal code deploy does not reset the counter.
+
+What increments the counter:
+
+- `/start`
+- `/help`
+- private messages with custom emoji
+
+What does not increment the counter:
+
+- non-private chats when `PRIVATE_CHAT_ONLY=true`
+- messages without custom emoji
+- ignored updates such as health checks
+
+Example:
+
+- `DAILY_REQUEST_LIMIT=100`
+- current stored count is `87`
+- the bot continues replying until it reaches `100`
+- the next Vietnam day starts again from `0`
+
+To test quickly, set:
+
+```env
+DAILY_REQUEST_LIMIT=2
+```
+
+Then send three qualifying private messages. The first two should get replies and the third should be ignored.
+
 ## Behavior
 
 - `/start` shows a short introduction and points users to `@manhjisme`.
@@ -121,6 +169,7 @@ curl -X POST "https://api.telegram.org/bot<BOT_TOKEN>/setMyCommands" \
 - If `DAILY_REQUEST_LIMIT` is greater than `0`, the bot stops replying after it reaches that many replies in a Vietnam day (`Asia/Ho_Chi_Minh`).
 - The daily cap is applied to bot replies, not to incoming webhook deliveries.
 - The counter is stored in Durable Object storage and is reset automatically when the Vietnam date changes.
+- Normal deploys keep the stored counter; the count is not reset just because new code is deployed.
 - Messages without custom emoji are ignored.
 - Messages with custom emoji are converted to a Telegram HTML string and sent back as plain text.
 
@@ -149,6 +198,14 @@ Run the JS renderer tests with:
 ```bash
 npm test
 ```
+
+## Troubleshooting
+
+- `https://<your-worker>.workers.dev/` should return a plain health message.
+- `https://<your-worker>.workers.dev/telegram` should return `405 Method not allowed` for a browser GET request.
+- `getWebhookInfo` should show a non-empty webhook URL after `setWebhook`.
+- If Telegram reports `500 Internal Server Error`, check that `BOT_TOKEN` exists in Cloudflare secrets and redeploy.
+- If the bot stops replying without webhook errors, check whether `DAILY_REQUEST_LIMIT` has been reached.
 
 ## License
 
