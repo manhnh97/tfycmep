@@ -1,2 +1,4 @@
 BOT_TOKEN=123456:telegram_bot_token
 TELEGRAM_WEBHOOK_SECRET=replace-with-a-random-secret
+PRIVATE_CHAT_ONLY=true
+DAILY_REQUEST_LIMIT=0

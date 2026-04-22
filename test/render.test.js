@@ -48,3 +48,18 @@ test("extractCustomEmoji returns occurrences", () => {
 test("splitReply keeps short messages intact", () => {
   assert.deepEqual(splitReply("short"), ["short"]);
 });
+
+test("splitReply preserves content while respecting the limit", () => {
+  const text = "alpha beta\n\ngamma delta\nepsilon zeta";
+  const parts = splitReply(text, 12);
+
+  assert.equal(parts.join(""), text);
+  assert.ok(parts.every((part) => part.length <= 12));
+});
+
+test("splitReply hard-splits long unbroken text", () => {
+  const text = "x".repeat(25);
+  const parts = splitReply(text, 10);
+
+  assert.deepEqual(parts, ["xxxxxxxxxx", "xxxxxxxxxx", "xxxxx"]);
+});

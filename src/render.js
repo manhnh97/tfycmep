@@ -78,38 +78,37 @@ export function buildReply(text, entities = []) {
   return entitiesToHtml(text, entities);
 }
 
-export function splitReply(text, limit = 4000) {
+export function splitReply(text, limit = 4096) {
   if (text.length <= limit) {
     return [text];
   }
 
   const parts = [];
-  let current = "";
-  for (let section of text.split("\n\n")) {
-    const candidate = current ? `${current}\n\n${section}` : section;
-    if (candidate.length <= limit) {
-      current = candidate;
-      continue;
-    }
-
-    if (current) {
-      parts.push(current);
-      current = "";
-    }
-
-    while (section.length > limit) {
-      parts.push(section.slice(0, limit));
-      section = section.slice(limit);
-    }
-
-    current = section;
+  let remaining = text;
+  while (remaining.length > limit) {
+    const boundary = findSplitBoundary(remaining, limit);
+    parts.push(remaining.slice(0, boundary));
+    remaining = remaining.slice(boundary);
   }
 
-  if (current) {
-    parts.push(current);
+  if (remaining) {
+    parts.push(remaining);
   }
 
   return parts;
+}
+
+function findSplitBoundary(text, limit) {
+  const candidate = text.slice(0, limit);
+
+  for (const delimiter of ["\n\n", "\n", " "]) {
+    const index = candidate.lastIndexOf(delimiter);
+    if (index > 0) {
+      return index + delimiter.length;
+    }
+  }
+
+  return limit;
 }
 
 function delimiterFor(entity, text) {

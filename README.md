@@ -9,6 +9,9 @@ This project no longer runs as a long-lived Telethon client and no longer depend
 ## Features
 
 - Runs on standard Cloudflare Workers using JavaScript.
+- Uses direct webhook replies for the first outgoing message to reduce extra Telegram API calls.
+- Filters to private chats by default.
+- Supports an optional daily reply cap.
 - Replies only when a message contains at least one custom emoji.
 - Supports `/start` and `/help`.
 - Points support questions to `@manhjisme`.
@@ -40,7 +43,11 @@ For local secrets, copy `.dev.vars.example` to `.dev.vars` and fill in real valu
 ```env
 BOT_TOKEN=123456:telegram_bot_token
 TELEGRAM_WEBHOOK_SECRET=replace-with-a-random-secret
+PRIVATE_CHAT_ONLY=true
+DAILY_REQUEST_LIMIT=0
 ```
+
+`DAILY_REQUEST_LIMIT=0` means unlimited. Set it to a positive integer to cap how many replies the bot sends per UTC day.
 
 Run the Worker locally:
 
@@ -55,6 +62,12 @@ The default webhook path is `/telegram`.
 `wrangler.toml` defines one non-secret variable:
 
 - `WEBHOOK_PATH` default: `/telegram`
+- `PRIVATE_CHAT_ONLY` default: `true`
+- `DAILY_REQUEST_LIMIT` default: `0`
+
+The Worker also binds one Durable Object:
+
+- `DAILY_QUOTA_LIMITER` stores the per-day reply counter used by `DAILY_REQUEST_LIMIT`
 
 Set the required secrets in Cloudflare:
 
@@ -80,6 +93,7 @@ With `package.json` present, Cloudflare should detect Node and install dependenc
 If Cloudflare auto-fills `npm run build`, that is also safe because `package.json` includes a no-op `build` script.
 
 The Worker name in Cloudflare should match the `name` field in `wrangler.toml`.
+If you change the Durable Object class name or add more Durable Objects later, update the migration section in `wrangler.toml` before deploying.
 
 ## Telegram webhook setup
 
@@ -103,6 +117,9 @@ curl -X POST "https://api.telegram.org/bot<BOT_TOKEN>/setMyCommands" \
 
 - `/start` shows a short introduction and points users to `@manhjisme`.
 - `/help` shows usage instructions and points users to `@manhjisme`.
+- Non-private chats are ignored when `PRIVATE_CHAT_ONLY=true`.
+- If `DAILY_REQUEST_LIMIT` is greater than `0`, the bot stops replying after it reaches that many replies in a UTC day.
+- The daily cap is applied to bot replies, not to incoming webhook deliveries.
 - Messages without custom emoji are ignored.
 - Messages with custom emoji are converted to a Telegram HTML string and sent back as plain text.
 

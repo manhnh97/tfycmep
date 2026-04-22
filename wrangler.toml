@@ -5,3 +5,13 @@ compatibility_date = "2026-04-22"
 
 [vars]
 WEBHOOK_PATH = "/telegram"
+PRIVATE_CHAT_ONLY = "true"
+DAILY_REQUEST_LIMIT = "0"
+
+[[durable_objects.bindings]]
+name = "DAILY_QUOTA_LIMITER"
+class_name = "DailyQuotaLimiter"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["DailyQuotaLimiter"]

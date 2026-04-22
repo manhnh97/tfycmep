@@ -1,6 +1,10 @@
+import { DurableObject } from "cloudflare:workers";
+
 import { buildReply, extractCustomEmoji, splitReply } from "./render.js";
 
 const DEFAULT_WEBHOOK_PATH = "/telegram";
+const DEFAULT_PRIVATE_CHAT_ONLY = true;
+const DEFAULT_DAILY_REQUEST_LIMIT = 0;
 const START_TEXT =
   "Send me a Telegram message that includes custom emoji and I will reply with the Telegram HTML version.\n\n" +
   "Use /help for details.\n" +
@@ -12,7 +16,7 @@ const HELP_TEXT =
   "Questions: ask @manhjisme.";
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const method = request.method.toUpperCase();
     const webhookPath = getWebhookPath(env);
@@ -46,7 +50,17 @@ export default {
     }
 
     try {
-      await handleUpdate(update, env);
+      const action = await handleUpdate(update, env);
+      if (action?.backgroundTask) {
+        ctx.waitUntil(
+          action.backgroundTask.catch((error) => {
+            console.error("Failed to send background Telegram replies", error);
+          }),
+        );
+      }
+      if (action?.replyPayload) {
+        return telegramWebhookResponse(action.replyPayload);
+      }
     } catch (error) {
       console.error("Failed to process Telegram update", error);
       return textResponse("Failed to process update.", 500);
@@ -59,34 +73,69 @@ export default {
 async function handleUpdate(update, env) {
   const message = extractMessage(update);
   if (!message) {
-    return;
+    return null;
+  }
+
+  if (isPrivateChatOnly(env) && !isPrivateChat(message)) {
+    return null;
   }
 
   const { text, entities } = messageTextAndEntities(message);
   if (!text) {
-    return;
+    return null;
   }
 
   if (matchesCommand(text, "start")) {
-    await sendTextReply(message, START_TEXT, env);
-    return;
+    if (!(await canUseReplyQuota(env))) {
+      return null;
+    }
+    return buildReplyAction(message, START_TEXT, env);
   }
 
   if (matchesCommand(text, "help")) {
-    await sendTextReply(message, HELP_TEXT, env);
-    return;
+    if (!(await canUseReplyQuota(env))) {
+      return null;
+    }
+    return buildReplyAction(message, HELP_TEXT, env);
   }
 
   if (!extractCustomEmoji(text, entities).length) {
-    return;
+    return null;
   }
 
-  for (const chunk of splitReply(buildReply(text, entities))) {
-    await sendTextReply(message, chunk, env);
+  if (!(await canUseReplyQuota(env))) {
+    return null;
+  }
+
+  return buildReplyAction(message, buildReply(text, entities), env);
+}
+
+function buildReplyAction(message, text, env) {
+  const chunks = splitReply(text);
+  if (!chunks.length) {
+    return null;
+  }
+
+  const [firstChunk, ...remainingChunks] = chunks;
+  const replyPayload = buildSendMessagePayload(message, firstChunk);
+
+  if (!remainingChunks.length) {
+    return { replyPayload };
+  }
+
+  return {
+    replyPayload,
+    backgroundTask: sendRemainingReplies(message, remainingChunks, env),
+  };
+}
+
+async function sendRemainingReplies(message, chunks, env) {
+  for (const chunk of chunks) {
+    await sendSingleTextReply(buildSendMessagePayload(message, chunk), env);
   }
 }
 
-async function sendTextReply(message, text, env) {
+function buildSendMessagePayload(message, text) {
   const payload = {
     chat_id: message.chat.id,
     text,
@@ -102,6 +151,10 @@ async function sendTextReply(message, text, env) {
     payload.message_thread_id = message.message_thread_id;
   }
 
+  return payload;
+}
+
+async function sendSingleTextReply(payload, env) {
   const response = await fetch(telegramApiUrl(env, "sendMessage"), {
     method: "POST",
     headers: {
@@ -115,6 +168,13 @@ async function sendTextReply(message, text, env) {
   }
 
   const details = await response.text();
+  if (isTelegramTextLimitError(response.status, details) && payload.text.length > 1) {
+    for (const chunk of splitReply(payload.text, Math.max(1, Math.floor(payload.text.length / 2)))) {
+      await sendSingleTextReply({ ...payload, text: chunk }, env);
+    }
+    return;
+  }
+
   throw new Error(`Telegram sendMessage failed with status=${response.status}: ${details}`);
 }
 
@@ -138,6 +198,10 @@ function verifySecret(request, env) {
 function getWebhookPath(env) {
   const configured = String(env.WEBHOOK_PATH || DEFAULT_WEBHOOK_PATH);
   return configured.startsWith("/") ? configured : `/${configured}`;
+}
+
+function isPrivateChatOnly(env) {
+  return parseBoolean(env.PRIVATE_CHAT_ONLY, DEFAULT_PRIVATE_CHAT_ONLY);
 }
 
 function extractMessage(update) {
@@ -172,8 +236,79 @@ function messageTextAndEntities(message) {
   };
 }
 
+function isPrivateChat(message) {
+  return message?.chat?.type === "private";
+}
+
 function matchesCommand(text, command) {
   return new RegExp(`^/${command}(?:@\\w+)?(?:\\s|$)`, "u").test(text);
+}
+
+function isTelegramTextLimitError(status, details) {
+  if (status !== 400) {
+    return false;
+  }
+
+  return /text is limited to 1-4096 characters after entities parsing|message is too long/iu.test(
+    String(details),
+  );
+}
+
+async function canUseReplyQuota(env) {
+  const limit = parseNonNegativeInteger(env.DAILY_REQUEST_LIMIT, DEFAULT_DAILY_REQUEST_LIMIT);
+  if (limit <= 0) {
+    return true;
+  }
+
+  if (!env.DAILY_QUOTA_LIMITER) {
+    console.warn("DAILY_REQUEST_LIMIT is set, but DAILY_QUOTA_LIMITER binding is missing.");
+    return true;
+  }
+
+  const dayKey = new Date().toISOString().slice(0, 10);
+  const stub = env.DAILY_QUOTA_LIMITER.getByName(dayKey);
+  const result = await stub.claim(limit);
+  if (!result.allowed) {
+    console.warn(`Daily request limit reached for ${dayKey}: ${result.count}/${result.limit}`);
+  }
+  return result.allowed;
+}
+
+function parseBoolean(value, fallback) {
+  if (value === undefined || value === null || value === "") {
+    return fallback;
+  }
+
+  const normalized = String(value).trim().toLowerCase();
+  if (["1", "true", "yes", "on"].includes(normalized)) {
+    return true;
+  }
+  if (["0", "false", "no", "off"].includes(normalized)) {
+    return false;
+  }
+  return fallback;
+}
+
+function parseNonNegativeInteger(value, fallback) {
+  if (value === undefined || value === null || value === "") {
+    return fallback;
+  }
+
+  const parsed = Number.parseInt(String(value), 10);
+  if (!Number.isFinite(parsed) || parsed < 0) {
+    return fallback;
+  }
+
+  return parsed;
+}
+
+function telegramWebhookResponse(payload) {
+  return new Response(JSON.stringify({ method: "sendMessage", ...payload }), {
+    status: 200,
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+    },
+  });
 }
 
 function textResponse(body, status = 200) {
@@ -183,4 +318,30 @@ function textResponse(body, status = 200) {
       "content-type": "text/plain; charset=utf-8",
     },
   });
+}
+
+export class DailyQuotaLimiter extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.ctx = ctx;
+  }
+
+  async claim(limit) {
+    const current = Number((await this.ctx.storage.get("count")) || 0);
+    if (limit > 0 && current >= limit) {
+      return {
+        allowed: false,
+        count: current,
+        limit,
+      };
+    }
+
+    const nextCount = current + 1;
+    await this.ctx.storage.put("count", nextCount);
+    return {
+      allowed: true,
+      count: nextCount,
+      limit,
+    };
+  }
 }
