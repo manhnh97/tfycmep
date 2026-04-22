@@ -6,7 +6,7 @@ compatibility_date = "2026-04-22"
 [vars]
 WEBHOOK_PATH = "/telegram"
 PRIVATE_CHAT_ONLY = "true"
-DAILY_REQUEST_LIMIT = "0"
+DAILY_REQUEST_LIMIT = "200"
 
 [[durable_objects.bindings]]
 name = "DAILY_QUOTA_LIMITER"
