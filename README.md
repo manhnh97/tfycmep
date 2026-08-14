@@ -1,6 +1,9 @@
 # tfycmep
 
-Telegram webhook bot for Cloudflare Workers. It listens for Telegram Bot API updates, detects messages that contain custom emoji, and replies with the raw Telegram HTML representation of the original message.
+Telegram webhook bot for Cloudflare Workers. It listens for Telegram Bot API updates and handles two conversions:
+
+1. Custom/premium emoji in a message become Telegram HTML (`<tg-emoji>`).
+2. Telegram HTML that contains `<tg-emoji>` is sent back as a message with premium emoji.
 
 ## What changed
 
@@ -12,7 +15,7 @@ This project no longer runs as a long-lived Telethon client and no longer depend
 - Uses direct webhook replies for the first outgoing message to reduce extra Telegram API calls.
 - Filters to private chats by default.
 - Supports an optional daily reply cap backed by Durable Object storage.
-- Replies only when a message contains at least one custom emoji.
+- Replies when a message contains custom/premium emoji or `<tg-emoji>` HTML.
 - Supports `/start` and `/help`.
 - Points support questions to `@manhjisme`.
 - Preserves common Telegram formatting when converting entities to HTML.
@@ -139,11 +142,12 @@ What increments the counter:
 - `/start`
 - `/help`
 - private messages with custom emoji
+- private messages that contain `<tg-emoji>` HTML
 
 What does not increment the counter:
 
 - non-private chats when `PRIVATE_CHAT_ONLY=true`
-- messages without custom emoji
+- messages without custom emoji or `<tg-emoji>` HTML
 - ignored updates such as health checks
 
 Example:
@@ -170,8 +174,9 @@ Then send three qualifying private messages. The first two should get replies an
 - The daily cap is applied to bot replies, not to incoming webhook deliveries.
 - The counter is stored in Durable Object storage and is reset automatically when the Vietnam date changes.
 - Normal deploys keep the stored counter; the count is not reset just because new code is deployed.
-- Messages without custom emoji are ignored.
-- Messages with custom emoji are converted to a Telegram HTML string and sent back as plain text.
+- Messages without custom emoji and without `<tg-emoji>` HTML are ignored.
+- Messages with custom/premium emoji are converted to a Telegram HTML string and sent back as plain text.
+- Messages that contain `<tg-emoji emoji-id="...">` HTML are sent back with `parse_mode=HTML`, so Telegram renders premium emoji.
 
 Supported entity conversions currently include:
 

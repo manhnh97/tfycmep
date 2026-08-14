@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 
-import { buildReply, extractCustomEmoji, splitReply } from "./render.js";
+import { buildReply, extractCustomEmoji, hasTgEmojiHtml, splitReply } from "./render.js";
 
 const DEFAULT_WEBHOOK_PATH = "/telegram";
 const DEFAULT_PRIVATE_CHAT_ONLY = true;
@@ -8,13 +8,13 @@ const DEFAULT_DAILY_REQUEST_LIMIT = 0;
 const DAILY_QUOTA_OBJECT_NAME = "daily-request-limit";
 const VIETNAM_TIME_ZONE = "Asia/Ho_Chi_Minh";
 const START_TEXT =
-  "Send me a Telegram message that includes custom emoji and I will reply with the Telegram HTML version.\n\n" +
+  "Send custom emoji to get Telegram HTML, or send <tg-emoji> HTML to get a message with premium emoji.\n\n" +
   "Use /help for details.\n" +
   "Questions: ask @manhjisme.";
 const HELP_TEXT =
   "How to use this bot:\n" +
-  "1. Send a message with formatting or custom emoji.\n" +
-  "2. The bot replies with the Telegram HTML output.\n\n" +
+  "1. Send a message with custom/premium emoji. The bot replies with Telegram HTML such as <tg-emoji>.\n" +
+  "2. Send HTML that contains <tg-emoji emoji-id=\"...\"> tags. The bot replies with a message that contains premium emoji.\n\n" +
   "Questions: ask @manhjisme.";
 
 export default {
@@ -101,7 +101,9 @@ async function handleUpdate(update, env) {
     return buildReplyAction(message, HELP_TEXT, env);
   }
 
-  if (!extractCustomEmoji(text, entities).length) {
+  const hasCustomEmoji = extractCustomEmoji(text, entities).length > 0;
+  const hasEmojiMarkup = hasTgEmojiHtml(text);
+  if (!hasCustomEmoji && !hasEmojiMarkup) {
     return null;
   }
 
@@ -109,17 +111,21 @@ async function handleUpdate(update, env) {
     return null;
   }
 
-  return buildReplyAction(message, buildReply(text, entities), env);
+  if (hasCustomEmoji) {
+    return buildReplyAction(message, buildReply(text, entities), env);
+  }
+
+  return buildReplyAction(message, text, env, { parseMode: "HTML", preserveTags: true });
 }
 
-function buildReplyAction(message, text, env) {
-  const chunks = splitReply(text);
+function buildReplyAction(message, text, env, options = {}) {
+  const chunks = splitReply(text, 4096, options);
   if (!chunks.length) {
     return null;
   }
 
   const [firstChunk, ...remainingChunks] = chunks;
-  const replyPayload = buildSendMessagePayload(message, firstChunk);
+  const replyPayload = buildSendMessagePayload(message, firstChunk, options);
 
   if (!remainingChunks.length) {
     return { replyPayload };
@@ -127,23 +133,27 @@ function buildReplyAction(message, text, env) {
 
   return {
     replyPayload,
-    backgroundTask: sendRemainingReplies(message, remainingChunks, env),
+    backgroundTask: sendRemainingReplies(message, remainingChunks, env, options),
   };
 }
 
-async function sendRemainingReplies(message, chunks, env) {
+async function sendRemainingReplies(message, chunks, env, options = {}) {
   for (const chunk of chunks) {
-    await sendSingleTextReply(buildSendMessagePayload(message, chunk), env);
+    await sendSingleTextReply(buildSendMessagePayload(message, chunk, options), env);
   }
 }
 
-function buildSendMessagePayload(message, text) {
+function buildSendMessagePayload(message, text, options = {}) {
   const payload = {
     chat_id: message.chat.id,
     text,
     disable_web_page_preview: true,
     allow_sending_without_reply: true,
   };
+
+  if (options.parseMode) {
+    payload.parse_mode = options.parseMode;
+  }
 
   if (message.message_id !== undefined) {
     payload.reply_to_message_id = message.message_id;
@@ -171,7 +181,12 @@ async function sendSingleTextReply(payload, env) {
 
   const details = await response.text();
   if (isTelegramTextLimitError(response.status, details) && payload.text.length > 1) {
-    for (const chunk of splitReply(payload.text, Math.max(1, Math.floor(payload.text.length / 2)))) {
+    const splitOptions = payload.parse_mode === "HTML" ? { preserveTags: true } : {};
+    for (const chunk of splitReply(
+      payload.text,
+      Math.max(1, Math.floor(payload.text.length / 2)),
+      splitOptions,
+    )) {
       await sendSingleTextReply({ ...payload, text: chunk }, env);
     }
     return;

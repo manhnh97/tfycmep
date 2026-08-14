@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { buildReply, extractCustomEmoji, splitReply } from "../src/render.js";
+import { buildReply, extractCustomEmoji, hasTgEmojiHtml, splitReply } from "../src/render.js";
 
 test("buildReply wraps custom emoji", () => {
   const text = "Hi 😀";
@@ -25,6 +25,14 @@ test("buildReply handles nested entities", () => {
   ];
 
   assert.equal(buildReply(text, entities), "<strong>a<em>bc</em>d</strong>");
+});
+
+test("hasTgEmojiHtml detects premium emoji markup", () => {
+  assert.equal(hasTgEmojiHtml('Hi <tg-emoji emoji-id="1234567890">😀</tg-emoji>'), true);
+  assert.equal(hasTgEmojiHtml("<tg-emoji emoji-id='1234567890'>😀</tg-emoji>"), true);
+  assert.equal(hasTgEmojiHtml("<tg-emoji emoji-id=1234567890>😀</tg-emoji>"), true);
+  assert.equal(hasTgEmojiHtml("Hi 😀"), false);
+  assert.equal(hasTgEmojiHtml("&lt;tg-emoji emoji-id=\"1234567890\"&gt;😀&lt;/tg-emoji&gt;"), false);
 });
 
 test("extractCustomEmoji returns occurrences", () => {
@@ -62,4 +70,18 @@ test("splitReply hard-splits long unbroken text", () => {
   const parts = splitReply(text, 10);
 
   assert.deepEqual(parts, ["xxxxxxxxxx", "xxxxxxxxxx", "xxxxx"]);
+});
+
+test("splitReply can avoid cutting HTML tags", () => {
+  const text =
+    'left <tg-emoji emoji-id="1234567890">😀</tg-emoji>\nright <tg-emoji emoji-id="0987654321">😎</tg-emoji>';
+  const parts = splitReply(text, 50, { preserveTags: true });
+
+  assert.equal(parts.join(""), text);
+  assert.ok(parts.length >= 2);
+  assert.ok(
+    parts.every(
+      (part) => (part.match(/<tg-emoji/g) || []).length === (part.match(/<\/tg-emoji>/g) || []).length,
+    ),
+  );
 });
