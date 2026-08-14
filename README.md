@@ -49,10 +49,10 @@ For local secrets, copy `.dev.vars.example` to `.dev.vars` and fill in real valu
 BOT_TOKEN=123456:telegram_bot_token
 TELEGRAM_WEBHOOK_SECRET=replace-with-a-random-secret
 PRIVATE_CHAT_ONLY=true
-DAILY_REQUEST_LIMIT=0
+DAILY_REQUEST_LIMIT=10000
 ```
 
-`DAILY_REQUEST_LIMIT=0` means unlimited. Set it to a positive integer to cap how many replies the bot sends per Vietnam day (`Asia/Ho_Chi_Minh`).
+`DAILY_REQUEST_LIMIT=10000` is the default daily reply cap (Vietnam day, `Asia/Ho_Chi_Minh`). Set it to `0` for unlimited.
 
 Only these secrets/variables are used by the Worker:
 
@@ -77,7 +77,7 @@ The default webhook path is `/telegram`.
 
 - `WEBHOOK_PATH` default: `/telegram`
 - `PRIVATE_CHAT_ONLY` default: `true`
-- `DAILY_REQUEST_LIMIT` default: `0`
+- `DAILY_REQUEST_LIMIT` default: `10000`
 
 The Worker also binds one Durable Object:
 
