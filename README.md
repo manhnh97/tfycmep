@@ -2,8 +2,9 @@
 
 Telegram webhook bot for Cloudflare Workers. It listens for Telegram Bot API updates and handles two conversions:
 
-1. Custom/premium emoji in a message become Telegram HTML (`<tg-emoji>`).
-2. Telegram HTML that contains `<tg-emoji>` is sent back as a message with premium emoji.
+1. A message that is only custom/premium emoji gets the emoji plus Info, URL, Copy ID, HTML, and MDv2.
+2. `/text` converts a message that contains custom/premium emoji and other text into Telegram HTML (`<tg-emoji>`).
+3. Telegram HTML that contains `<tg-emoji>` is sent back as a message with premium emoji.
 
 ## What changed
 
@@ -12,11 +13,12 @@ This project no longer runs as a long-lived Telethon client and no longer depend
 ## Features
 
 - Runs on standard Cloudflare Workers using JavaScript.
-- Uses direct webhook replies for the first outgoing message to reduce extra Telegram API calls.
+- Uses direct webhook responses for the first outgoing message to reduce extra Telegram API calls.
+- Sends a normal message instead of quoting the user's message.
 - Filters to private chats by default.
 - Supports an optional daily reply cap backed by Durable Object storage.
 - Replies when a message contains custom/premium emoji or `<tg-emoji>` HTML.
-- Supports `/start` and `/help`.
+- Supports `/start`, `/text`, and `/help`.
 - Points support questions to `@manhjisme`.
 - Preserves common Telegram formatting when converting entities to HTML.
 
@@ -119,12 +121,12 @@ curl -X POST "https://api.telegram.org/bot<BOT_TOKEN>/setWebhook" \
   -d "{\"url\":\"https://<your-worker-domain>/telegram\",\"secret_token\":\"<TELEGRAM_WEBHOOK_SECRET>\"}"
 ```
 
-Register the bot commands so Telegram shows `/start` and `/help` in the command menu:
+Register the bot commands so Telegram shows `/start`, `/text`, and `/help` in the command menu:
 
 ```bash
 curl -X POST "https://api.telegram.org/bot<BOT_TOKEN>/setMyCommands" \
   -H "Content-Type: application/json" \
-  -d "{\"commands\":[{\"command\":\"start\",\"description\":\"Show bot introduction\"},{\"command\":\"help\",\"description\":\"Show usage instructions\"}]}"
+  -d "{\"commands\":[{\"command\":\"start\",\"description\":\"Show bot introduction\"},{\"command\":\"text\",\"description\":\"Convert emoji and text to HTML\"},{\"command\":\"help\",\"description\":\"Show usage instructions\"}]}"
 ```
 
 ## Quota and storage
@@ -140,6 +142,7 @@ curl -X POST "https://api.telegram.org/bot<BOT_TOKEN>/setMyCommands" \
 What increments the counter:
 
 - `/start`
+- `/text`
 - `/help`
 - private messages with custom emoji
 - private messages that contain `<tg-emoji>` HTML
@@ -169,13 +172,17 @@ Then send three qualifying private messages. The first two should get replies an
 
 - `/start` shows a short introduction and points users to `@manhjisme`.
 - `/help` shows usage instructions and points users to `@manhjisme`.
+- `/text` converts custom/premium emoji together with the surrounding text into Telegram HTML.
 - Non-private chats are ignored when `PRIVATE_CHAT_ONLY=true`.
 - If `DAILY_REQUEST_LIMIT` is greater than `0`, the bot stops replying after it reaches that many replies in a Vietnam day (`Asia/Ho_Chi_Minh`).
 - The daily cap is applied to bot replies, not to incoming webhook deliveries.
 - The counter is stored in Durable Object storage and is reset automatically when the Vietnam date changes.
 - Normal deploys keep the stored counter; the count is not reset just because new code is deployed.
 - Messages without custom emoji and without `<tg-emoji>` HTML are ignored.
-- Messages with custom/premium emoji are converted to a Telegram HTML string and sent back as plain text.
+- A message that is only custom/premium emoji is sent as a normal message containing the same custom emoji and buttons.
+- Info opens a mini app at `/emoji` with syntax-highlighted sticker JSON from `getCustomEmojiStickers`. It includes Copy JSON and tap-to-copy values.
+- URL is on the same row and opens `https://t.me/addemoji/<set_name>` for the sticker set. Copy ID, HTML, and MDv2 copy those values.
+- Custom/premium emoji mixed with other text is ignored. Use `/text` to convert that message to Telegram HTML.
 - Messages that contain `<tg-emoji emoji-id="...">` HTML are sent back with `parse_mode=HTML`, so Telegram renders premium emoji.
 
 Supported entity conversions currently include:

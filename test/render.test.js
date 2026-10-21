@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { buildReply, extractCustomEmoji, hasTgEmojiHtml, splitReply } from "../src/render.js";
+import { buildEmojiInfo, buildEmojiKeyboard, buildEmojiMessageText, buildReply, extractCustomEmoji, hasTgEmojiHtml, splitReply } from "../src/render.js";
 
 test("buildReply wraps custom emoji", () => {
   const text = "Hi 😀";
@@ -51,6 +51,43 @@ test("extractCustomEmoji returns occurrences", () => {
   assert.equal(customEmoji.length, 1);
   assert.equal(customEmoji[0].customEmojiId, "1234567890");
   assert.equal(customEmoji[0].text, "😀");
+});
+
+test("buildEmojiDetailText and keyboard describe one custom emoji", () => {
+  const text = "🏦";
+  const entities = [
+    {
+      type: "custom_emoji",
+      offset: 0,
+      length: 2,
+      custom_emoji_id: "5332455502917949981",
+    },
+  ];
+  const items = buildEmojiInfo(text, entities);
+
+  assert.equal(items.length, 1);
+  assert.equal(buildEmojiMessageText(items), "🏦");
+
+  const keyboard = buildEmojiKeyboard([{ ...items[0], setName: "FinanceEmoji", stickerUrl: "https://t.me/addemoji/FinanceEmoji" }], {
+    rawJsonUrl: (item) => `https://example.com/emoji?id=${item.customEmojiId}`,
+  });
+  assert.deepEqual(
+    keyboard.inline_keyboard.map((row) => row.map((button) => button.text)),
+    [["Info", "URL"], ["Copy ID"], ["HTML", "MDv2"]],
+  );
+  assert.deepEqual(keyboard.inline_keyboard[0][0].web_app, {
+    url: "https://example.com/emoji?id=5332455502917949981",
+  });
+  assert.equal(keyboard.inline_keyboard[0][1].url, "https://t.me/addemoji/FinanceEmoji");
+  assert.equal(keyboard.inline_keyboard[1][0].copy_text.text, "5332455502917949981");
+  assert.equal(
+    keyboard.inline_keyboard[2][0].copy_text.text,
+    '<tg-emoji emoji-id="5332455502917949981">🏦</tg-emoji>',
+  );
+  assert.equal(
+    keyboard.inline_keyboard[2][1].copy_text.text,
+    "![🏦](tg://emoji?id=5332455502917949981)",
+  );
 });
 
 test("splitReply keeps short messages intact", () => {

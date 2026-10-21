@@ -84,6 +84,83 @@ export function buildReply(text, entities = []) {
   return entitiesToHtml(text, entities);
 }
 
+export function buildEmojiInfo(text, entities = []) {
+  const customEmoji = extractCustomEmoji(text, entities);
+  if (!customEmoji.length) {
+    return null;
+  }
+
+  const seen = new Set();
+  const items = [];
+  for (const emoji of customEmoji) {
+    const id = String(emoji.customEmojiId || "");
+    const alt = String(emoji.text || "");
+    if (!id || seen.has(`${id}\0${alt}`)) {
+      continue;
+    }
+    seen.add(`${id}\0${alt}`);
+    items.push(emojiFormats(id, alt));
+  }
+
+  return items.length ? items : null;
+}
+
+export function emojiFormats(customEmojiId, altText = "") {
+  const id = String(customEmojiId || "");
+  const alt = String(altText || "");
+  const html = `<tg-emoji emoji-id="${escapeHtml(id)}">${escapeHtml(alt)}</tg-emoji>`;
+  return {
+    customEmojiId: id,
+    text: alt,
+    html,
+    markdownV2: `![${escapeMarkdownV2(alt)}](tg://emoji?id=${escapeMarkdownV2(id)})`,
+    setName: "",
+    stickerUrl: "",
+    info: {
+      custom_emoji_id: id,
+      alt,
+      html,
+    },
+  };
+}
+
+function escapeMarkdownV2(value) {
+  return String(value).replace(/[_*[\]()~`>#+\-=|{}.!\\]/g, "\\$&");
+}
+
+export function stickerLink(setName) {
+  return `https://t.me/addemoji/${encodeURIComponent(String(setName || ""))}`;
+}
+
+export function buildEmojiMessageText(items) {
+  return items.map((item) => item.text || item.customEmojiId).join("");
+}
+
+export function buildEmojiKeyboard(items, options = {}) {
+  const rawJsonUrl = typeof options.rawJsonUrl === "function" ? options.rawJsonUrl : () => "";
+  return {
+    inline_keyboard: items.flatMap((item, index) => {
+      const suffix = items.length > 1 ? ` ${index + 1}` : "";
+      return [
+        [
+          { text: `Info${suffix}`, web_app: { url: rawJsonUrl(item) } },
+          ...(item.setName ? [{ text: `URL${suffix}`, url: item.stickerUrl }] : []),
+        ],
+        [{ text: `Copy ID${suffix}`, copy_text: { text: clipCopyText(item.customEmojiId) } }],
+        [
+          { text: `HTML${suffix}`, copy_text: { text: clipCopyText(item.html) } },
+          { text: `MDv2${suffix}`, copy_text: { text: clipCopyText(item.markdownV2) } },
+        ],
+      ];
+    }),
+  };
+}
+
+function clipCopyText(value) {
+  const text = String(value || "");
+  return text.length <= 256 ? text : text.slice(0, 256);
+}
+
 export function splitReply(text, limit = 4096, options = {}) {
   if (text.length <= limit) {
     return [text];
