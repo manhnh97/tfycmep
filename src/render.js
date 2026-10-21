@@ -143,13 +143,13 @@ export function buildEmojiKeyboard(items, options = {}) {
       const suffix = items.length > 1 ? ` ${index + 1}` : "";
       return [
         [
-          { text: `Info${suffix}`, web_app: { url: rawJsonUrl(item) } },
+          { text: `Info${suffix}`, web_app: { url: rawJsonUrl(item) }, style: "primary" },
           ...(item.setName ? [{ text: `URL${suffix}`, url: item.stickerUrl }] : []),
         ],
-        [{ text: `Copy ID${suffix}`, copy_text: { text: clipCopyText(item.customEmojiId) } }],
+        [{ text: `Copy ID${suffix}`, copy_text: { text: clipCopyText(item.customEmojiId) }, style: "success" }],
         [
-          { text: `HTML${suffix}`, copy_text: { text: clipCopyText(item.html) } },
-          { text: `MDv2${suffix}`, copy_text: { text: clipCopyText(item.markdownV2) } },
+          { text: `HTML${suffix}`, copy_text: { text: clipCopyText(item.html) }, style: "success" },
+          { text: `MDv2${suffix}`, copy_text: { text: clipCopyText(item.markdownV2) }, style: "success" },
         ],
       ];
     }),

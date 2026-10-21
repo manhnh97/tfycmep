@@ -117,6 +117,10 @@ test("case 1 sends emoji details when the message is only custom emoji", async (
       payload.reply_markup.inline_keyboard.map((row) => row.map((button) => button.text)),
       [["Info", "URL"], ["Copy ID"], ["HTML", "MDv2"]],
     );
+    assert.deepEqual(
+      payload.reply_markup.inline_keyboard.map((row) => row.map((button) => button.style)),
+      [["primary", undefined], ["success"], ["success", "success"]],
+    );
     assert.deepEqual(payload.reply_markup.inline_keyboard[0][0].web_app, {
       url: "https://tfycmep.khamphatestflight.workers.dev/emoji?id=1234567890",
     });

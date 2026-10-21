@@ -75,6 +75,10 @@ test("buildEmojiDetailText and keyboard describe one custom emoji", () => {
     keyboard.inline_keyboard.map((row) => row.map((button) => button.text)),
     [["Info", "URL"], ["Copy ID"], ["HTML", "MDv2"]],
   );
+  assert.deepEqual(
+    keyboard.inline_keyboard.map((row) => row.map((button) => button.style)),
+    [["primary", undefined], ["success"], ["success", "success"]],
+  );
   assert.deepEqual(keyboard.inline_keyboard[0][0].web_app, {
     url: "https://example.com/emoji?id=5332455502917949981",
   });

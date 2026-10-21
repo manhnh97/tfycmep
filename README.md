@@ -180,8 +180,8 @@ Then send three qualifying private messages. The first two should get replies an
 - Normal deploys keep the stored counter; the count is not reset just because new code is deployed.
 - Messages without custom emoji and without `<tg-emoji>` HTML are ignored.
 - A message that is only custom/premium emoji is sent as a normal message containing the same custom emoji and buttons.
-- Info opens a mini app at `/emoji` with syntax-highlighted sticker JSON from `getCustomEmojiStickers`. It includes Copy JSON and tap-to-copy values.
-- URL is on the same row and opens `https://t.me/addemoji/<set_name>` for the sticker set. Copy ID, HTML, and MDv2 copy those values.
+- Info opens a mini app at `/emoji` with syntax-highlighted sticker JSON from `getCustomEmojiStickers`. It includes Copy JSON and tap-to-copy values. The Info button uses the primary style.
+- URL is on the same row and opens `https://t.me/addemoji/<set_name>` for the sticker set. Copy ID, HTML, and MDv2 copy those values and use the success style.
 - Custom/premium emoji mixed with other text is ignored. Use `/text` to convert that message to Telegram HTML.
 - Messages that contain `<tg-emoji emoji-id="...">` HTML are sent back with `parse_mode=HTML`, so Telegram renders premium emoji.
 
