@@ -33,23 +33,28 @@ export function entitiesToHtml(text, entities = []) {
   }
 
   insertAt.sort((left, right) => left[0] - right[0] || left[1] - right[1]);
-  let nextEscapeBound = text.length;
-  let rendered = text;
-
-  while (insertAt.length) {
-    const [offset, , token] = insertAt.pop();
-    rendered =
-      rendered.slice(0, offset) +
-      token +
-      escapeHtml(rendered.slice(offset, nextEscapeBound)) +
-      rendered.slice(nextEscapeBound);
-    nextEscapeBound = offset;
+  const parts = [];
+  let cursor = 0;
+  for (const [offset, , token] of insertAt) {
+    if (offset > cursor) {
+      parts.push(escapeHtml(text.slice(cursor, offset)));
+      cursor = offset;
+    }
+    parts.push(token);
   }
 
-  return escapeHtml(rendered.slice(0, nextEscapeBound)) + rendered.slice(nextEscapeBound);
+  if (cursor < text.length) {
+    parts.push(escapeHtml(text.slice(cursor)));
+  }
+
+  return parts.join("");
 }
 
 const TG_EMOJI_HTML_RE = /<tg-emoji\b[^>]*\bemoji-id\s*=\s*(["']?)\d+\1[^>]*>/iu;
+
+export function hasTgEmojiHtml(text) {
+  return TG_EMOJI_HTML_RE.test(String(text || ""));
+}
 
 export function extractCustomEmoji(text, entities = []) {
   if (!text || !entities.length) {
@@ -69,15 +74,10 @@ export function extractCustomEmoji(text, entities = []) {
     results.push({
       customEmojiId,
       text: emojiText,
-      htmlTag: `<tg-emoji emoji-id="${escapeHtml(customEmojiId)}">${escapeHtml(emojiText)}</tg-emoji>`,
     });
   }
 
   return results;
-}
-
-export function hasTgEmojiHtml(text) {
-  return TG_EMOJI_HTML_RE.test(String(text || ""));
 }
 
 export function buildReply(text, entities = []) {
@@ -85,24 +85,24 @@ export function buildReply(text, entities = []) {
 }
 
 export function buildEmojiInfo(text, entities = []) {
-  const customEmoji = extractCustomEmoji(text, entities);
-  if (!customEmoji.length) {
-    return null;
-  }
+  const items = dedupeEmojiItems(extractCustomEmoji(text, entities));
+  return items.length ? items : null;
+}
 
+export function dedupeEmojiItems(customEmoji) {
   const seen = new Set();
   const items = [];
   for (const emoji of customEmoji) {
     const id = String(emoji.customEmojiId || "");
     const alt = String(emoji.text || "");
-    if (!id || seen.has(`${id}\0${alt}`)) {
+    const key = `${id}\0${alt}`;
+    if (!id || seen.has(key)) {
       continue;
     }
-    seen.add(`${id}\0${alt}`);
+    seen.add(key);
     items.push(emojiFormats(id, alt));
   }
-
-  return items.length ? items : null;
+  return items;
 }
 
 export function emojiFormats(customEmojiId, altText = "") {
@@ -167,52 +167,70 @@ export function splitReply(text, limit = 4096, options = {}) {
   }
 
   const parts = [];
-  let remaining = text;
-  while (remaining.length > limit) {
-    const boundary = findSplitBoundary(remaining, limit, options);
-    parts.push(remaining.slice(0, boundary));
-    remaining = remaining.slice(boundary);
+  const protectedRanges = options.preserveTags ? protectedHtmlRanges(text) : null;
+  let start = 0;
+  while (text.length - start > limit) {
+    const boundary = findSplitBoundary(text, start, start + limit, protectedRanges);
+    parts.push(text.slice(start, boundary));
+    start = boundary;
   }
 
-  if (remaining) {
-    parts.push(remaining);
+  if (start < text.length) {
+    parts.push(text.slice(start));
   }
 
   return parts;
 }
 
-function findSplitBoundary(text, limit, options = {}) {
-  const candidate = text.slice(0, limit);
-  const preserveTags = Boolean(options.preserveTags);
+function findSplitBoundary(text, start, end, protectedRanges) {
+  const candidate = text.slice(start, end);
+  const limit = end - start;
+  const lowerCandidate = protectedRanges ? candidate.toLowerCase() : "";
 
   for (const delimiter of ["\n\n", "\n", " "]) {
-    const boundary = lastSafeDelimiter(text, candidate, delimiter, preserveTags);
+    const boundary = lastSafeDelimiter(candidate, delimiter, protectedRanges, start);
     if (boundary > 0) {
-      return boundary;
+      return start + boundary;
     }
   }
 
-  if (preserveTags) {
-    const lastClosedEmoji = candidate.toLowerCase().lastIndexOf("</tg-emoji>");
-    if (lastClosedEmoji >= 0) {
-      return lastClosedEmoji + "</tg-emoji>".length;
+  if (protectedRanges) {
+    const lastClosedEmoji = lowerCandidate.lastIndexOf("</tg-emoji>");
+    if (lastClosedEmoji >= 0 && !offsetInRanges(protectedRanges, start + lastClosedEmoji + "</tg-emoji>".length)) {
+      return start + lastClosedEmoji + "</tg-emoji>".length;
     }
 
-    const lastSafeTagEnd = candidate.lastIndexOf(">") + 1;
-    if (lastSafeTagEnd > 0 && lastSafeTagEnd <= limit && !isInsideProtectedHtml(text, lastSafeTagEnd)) {
-      return lastSafeTagEnd;
+    const lastSafeTagEnd = lastTagEnd(candidate, protectedRanges, start);
+    if (lastSafeTagEnd > 0) {
+      return start + lastSafeTagEnd;
     }
 
     const lastOpenTag = candidate.lastIndexOf("<");
-    if (lastOpenTag > 0) {
-      return lastOpenTag;
+    if (lastOpenTag > 0 && !offsetInRanges(protectedRanges, start + lastOpenTag)) {
+      return start + lastOpenTag;
     }
   }
 
-  return limit;
+  return end;
 }
 
-function lastSafeDelimiter(text, candidate, delimiter, preserveTags) {
+function lastTagEnd(candidate, protectedRanges, start) {
+  let searchUntil = candidate.length;
+  while (searchUntil > 0) {
+    const index = candidate.lastIndexOf(">", searchUntil - 1);
+    if (index < 0) {
+      return -1;
+    }
+    const boundary = index + 1;
+    if (!offsetInRanges(protectedRanges, start + boundary)) {
+      return boundary;
+    }
+    searchUntil = index;
+  }
+  return -1;
+}
+
+function lastSafeDelimiter(candidate, delimiter, protectedRanges, start) {
   let searchUntil = candidate.length;
   while (searchUntil > 0) {
     const index = candidate.lastIndexOf(delimiter, searchUntil - 1);
@@ -221,7 +239,7 @@ function lastSafeDelimiter(text, candidate, delimiter, preserveTags) {
     }
 
     const boundary = index + delimiter.length;
-    if (!preserveTags || !isInsideProtectedHtml(text, boundary)) {
+    if (!protectedRanges || !offsetInRanges(protectedRanges, start + boundary)) {
       return boundary;
     }
 
@@ -231,28 +249,49 @@ function lastSafeDelimiter(text, candidate, delimiter, preserveTags) {
   return -1;
 }
 
-function isInsideHtmlTag(text, offset) {
-  const lastOpen = text.lastIndexOf("<", offset - 1);
-  if (lastOpen < 0) {
-    return false;
+function protectedHtmlRanges(text) {
+  const ranges = [];
+  const lower = text.toLowerCase();
+  let cursor = 0;
+  while (cursor < lower.length) {
+    const open = lower.indexOf("<tg-emoji", cursor);
+    if (open < 0) {
+      break;
+    }
+    const close = lower.indexOf("</tg-emoji>", open);
+    const end = close < 0 ? text.length : close + "</tg-emoji>".length;
+    let tagCursor = open;
+    while (tagCursor < end) {
+      const tagStart = text.indexOf("<", tagCursor);
+      if (tagStart < 0 || tagStart >= end) {
+        break;
+      }
+      const tagEnd = text.indexOf(">", tagStart + 1);
+      if (tagEnd < 0 || tagEnd >= end) {
+        ranges.push([tagStart, end]);
+        break;
+      }
+      ranges.push([tagStart, tagEnd + 1]);
+      tagCursor = tagEnd + 1;
+    }
+    ranges.push([open, end]);
+    cursor = end;
   }
 
-  const lastClose = text.lastIndexOf(">", offset - 1);
-  return lastClose < lastOpen;
+  ranges.sort((left, right) => left[0] - right[0] || right[1] - left[1]);
+  return ranges;
 }
 
-function isInsideProtectedHtml(text, offset) {
-  if (isInsideHtmlTag(text, offset)) {
-    return true;
+function offsetInRanges(ranges, offset) {
+  for (const [start, end] of ranges) {
+    if (offset <= start) {
+      return false;
+    }
+    if (offset < end) {
+      return true;
+    }
   }
-
-  const prefix = text.slice(0, offset).toLowerCase();
-  const lastOpenEmoji = prefix.lastIndexOf("<tg-emoji");
-  if (lastOpenEmoji < 0) {
-    return false;
-  }
-
-  return prefix.lastIndexOf("</tg-emoji>") < lastOpenEmoji;
+  return false;
 }
 
 function delimiterFor(entity, text) {

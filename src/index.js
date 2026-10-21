@@ -1,6 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 
-import { buildEmojiInfo, buildEmojiKeyboard, buildEmojiMessageText, buildReply, extractCustomEmoji, hasTgEmojiHtml, splitReply, stickerLink } from "./render.js";
+import { EMOJI_MINI_APP_HTML } from "./emoji-app.js";
+import { buildEmojiKeyboard, buildEmojiMessageText, buildReply, dedupeEmojiItems, extractCustomEmoji, hasTgEmojiHtml, splitReply, stickerLink } from "./render.js";
 
 const DEFAULT_WEBHOOK_PATH = "/telegram";
 const DEFAULT_PRIVATE_CHAT_ONLY = true;
@@ -12,6 +13,26 @@ const START_TEXT =
   "If the message also has text, use /text to convert the whole message to Telegram HTML.\n\n" +
   "Use /help for details.\n" +
   "Questions: ask @manhjisme.";
+const JSON_HEADERS = { "content-type": "application/json; charset=utf-8" };
+const TEXT_HEADERS = { "content-type": "text/plain; charset=utf-8" };
+const HTML_HEADERS = {
+  "content-type": "text/html; charset=utf-8",
+  "cache-control": "public, max-age=86400",
+};
+const CUSTOM_EMOJI_ID_RE = /^\d{1,128}$/;
+const COMMAND_RE = /^\/(\w+)(?:@\w+)?(?:\s|$)/u;
+const MESSAGE_KEYS = ["message", "edited_message", "channel_post", "edited_channel_post"];
+const TRUE_VALUES = new Set(["1", "true", "yes", "on"]);
+const FALSE_VALUES = new Set(["0", "false", "no", "off"]);
+const TELEGRAM_LIMIT_RE =
+  /text is limited to 1-4096 characters after entities parsing|message is too long/iu;
+const dateKeyFormatter = new Intl.DateTimeFormat("en", {
+  timeZone: VIETNAM_TIME_ZONE,
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
 const HELP_TEXT =
   "How to use this bot:\n" +
   "1. Send only custom/premium emoji. The bot replies with the emoji and buttons for Info, the sticker link, Copy ID, HTML, and MDv2.\n" +
@@ -19,30 +40,34 @@ const HELP_TEXT =
   "3. Send HTML that contains <tg-emoji emoji-id=\"...\"> tags. The bot replies with a message that contains premium emoji.\n\n" +
   "Questions: ask @manhjisme.";
 
+let cachedWebhookReady = false;
+let cachedWebhookPath = "";
+let cachedWebhookValue;
+let cachedOriginReady = false;
+let cachedWorkerOrigin = "";
+let cachedWorkerOriginValue;
+
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
-    const method = request.method.toUpperCase();
-    const webhookPath = getWebhookPath(env);
+    const { pathname } = url;
+    const method = request.method;
 
-    if (method === "GET" && url.pathname === "/") {
-      return textResponse(`tfycmep is running. Telegram should POST updates to ${webhookPath}.`);
-    }
-
-    if (method === "GET" && url.pathname === "/emoji") {
-      return emojiMiniAppResponse();
-    }
-
-    if (method === "GET" && url.pathname === "/emoji.json") {
-      return emojiJsonResponse(url, env);
-    }
-
-    if (url.pathname !== webhookPath) {
+    if (method === "GET") {
+      if (pathname === "/") {
+        return textResponse(`tfycmep is running. Telegram should POST updates to ${getWebhookPath(env)}.`);
+      }
+      if (pathname === "/emoji") {
+        return emojiMiniAppResponse();
+      }
+      if (pathname === "/emoji.json") {
+        return emojiJsonResponse(url, env);
+      }
       return textResponse("Not found.", 404);
     }
 
-    if (method !== "POST") {
-      return textResponse("Method not allowed.", 405);
+    if (method !== "POST" || pathname !== getWebhookPath(env)) {
+      return textResponse(method === "POST" ? "Not found." : "Method not allowed.", method === "POST" ? 404 : 405);
     }
 
     const secretResponse = verifySecret(request, env);
@@ -97,37 +122,27 @@ async function handleUpdate(update, env) {
     return null;
   }
 
-  if (matchesCommand(text, "start")) {
+  const commandName = commandNameOf(text);
+  if (commandName === "start" || commandName === "help" || commandName === "text") {
     if (!(await canUseReplyQuota(env))) {
       return null;
     }
-    return buildReplyAction(message, START_TEXT, env);
-  }
-
-  if (matchesCommand(text, "help")) {
-    if (!(await canUseReplyQuota(env))) {
-      return null;
+    if (commandName === "start") {
+      return buildReplyAction(message, START_TEXT, env);
     }
-    return buildReplyAction(message, HELP_TEXT, env);
-  }
+    if (commandName === "help") {
+      return buildReplyAction(message, HELP_TEXT, env);
+    }
 
-  if (matchesCommand(text, "text")) {
     const command = parseCommand(text, entities);
     if (!command.rest || extractCustomEmoji(command.rest, command.entities).length === 0) {
-      if (!(await canUseReplyQuota(env))) {
-        return null;
-      }
       return buildReplyAction(message, "Send /text followed by custom emoji and text.", env);
-    }
-    if (!(await canUseReplyQuota(env))) {
-      return null;
     }
     return buildReplyAction(message, buildReply(command.rest, command.entities), env);
   }
 
-  const hasCustomEmoji = extractCustomEmoji(text, entities).length > 0;
-  const hasEmojiMarkup = hasTgEmojiHtml(text);
-  if (!hasCustomEmoji && !hasEmojiMarkup) {
+  const customEmoji = extractCustomEmoji(text, entities);
+  if (!customEmoji.length && !hasTgEmojiHtml(text)) {
     return null;
   }
 
@@ -135,8 +150,8 @@ async function handleUpdate(update, env) {
     return null;
   }
 
-  if (hasCustomEmoji && !hasTextOutsideCustomEmoji(text, entities)) {
-    const emojiItems = await attachEmojiSets(buildEmojiInfo(text, entities), env);
+  if (customEmoji.length && !hasTextOutsideCustomEmoji(text, entities)) {
+    const emojiItems = await attachEmojiSets(dedupeEmojiItems(customEmoji), env);
     return buildReplyAction(message, buildEmojiMessageText(emojiItems), env, {
       entities: buildEmojiDetailEntities(text, entities),
       replyMarkup: buildEmojiKeyboard(emojiItems, {
@@ -145,7 +160,7 @@ async function handleUpdate(update, env) {
     });
   }
 
-  if (hasCustomEmoji) {
+  if (customEmoji.length) {
     return null;
   }
 
@@ -169,17 +184,15 @@ async function attachEmojiSets(items, env) {
 }
 
 async function fetchCustomEmojiStickers(customEmojiIds, env) {
-  const ids = [...new Set(customEmojiIds.map((id) => String(id || "")).filter((id) => /^\d{1,128}$/.test(id)))];
+  const ids = uniqueEmojiIds(customEmojiIds, 200);
   if (!ids.length || !env.BOT_TOKEN) {
     return new Map();
   }
 
   const response = await fetch(telegramApiUrl(env, "getCustomEmojiStickers"), {
     method: "POST",
-    headers: {
-      "content-type": "application/json; charset=utf-8",
-    },
-    body: JSON.stringify({ custom_emoji_ids: ids.slice(0, 200) }),
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ custom_emoji_ids: ids }),
   });
   const payload = await response.json().catch(() => null);
   if (!response.ok || !payload?.ok || !Array.isArray(payload.result)) {
@@ -198,23 +211,26 @@ function emojiRawJsonUrl(env, customEmojiId) {
 }
 
 function workerOrigin(env) {
-  const configured = String(env.WORKER_ORIGIN || "").trim();
-  return configured || "https://tfycmep.khamphatestflight.workers.dev";
+  const configured = env.WORKER_ORIGIN;
+  if (cachedOriginReady && configured === cachedWorkerOriginValue) {
+    return cachedWorkerOrigin;
+  }
+  cachedOriginReady = true;
+  cachedWorkerOriginValue = configured;
+  cachedWorkerOrigin = String(configured || "").trim() || "https://tfycmep.khamphatestflight.workers.dev";
+  return cachedWorkerOrigin;
 }
 
 function emojiMiniAppResponse() {
   return new Response(EMOJI_MINI_APP_HTML, {
     status: 200,
-    headers: {
-      "content-type": "text/html; charset=utf-8",
-      "cache-control": "no-store",
-    },
+    headers: HTML_HEADERS,
   });
 }
 
 async function emojiJsonResponse(url, env) {
   const customEmojiId = String(url.searchParams.get("id") || "");
-  if (!/^\d{1,128}$/.test(customEmojiId)) {
+  if (!CUSTOM_EMOJI_ID_RE.test(customEmojiId)) {
     return jsonResponse({ ok: false, description: "Invalid custom emoji id." }, 400);
   }
   if (!env.BOT_TOKEN) {
@@ -223,9 +239,7 @@ async function emojiJsonResponse(url, env) {
 
   const response = await fetch(telegramApiUrl(env, "getCustomEmojiStickers"), {
     method: "POST",
-    headers: {
-      "content-type": "application/json; charset=utf-8",
-    },
+    headers: JSON_HEADERS,
     body: JSON.stringify({ custom_emoji_ids: [customEmojiId] }),
   });
   const payload = await response.json().catch(() => null);
@@ -279,133 +293,11 @@ function jsonResponse(payload, status = 200) {
   return new Response(JSON.stringify(payload), {
     status,
     headers: {
-      "content-type": "application/json; charset=utf-8",
+      ...JSON_HEADERS,
       "cache-control": "no-store",
     },
   });
 }
-
-const EMOJI_MINI_APP_HTML = `<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Info</title>
-  <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <style>
-    :root {
-      color-scheme: dark;
-      --bg: var(--tg-theme-secondary-bg-color, #17212b);
-      --card: var(--tg-theme-bg-color, #0e1621);
-      --text: var(--tg-theme-text-color, #f5f7fb);
-      --muted: var(--tg-theme-hint-color, #8b9bb0);
-      --button: var(--tg-theme-button-color, #2ea6ff);
-      --button-text: var(--tg-theme-button-text-color, #ffffff);
-      --key: #7dd3fc;
-      --string: #86efac;
-      --number: #fca5a5;
-      --literal: #c4b5fd;
-    }
-    * { box-sizing: border-box; }
-    body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
-    main { display: flex; flex-direction: column; gap: 12px; min-height: 100vh; padding: 16px; }
-    header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-    h1 { margin: 0; font-size: 18px; }
-    p { margin: 2px 0 0; color: var(--muted); font-size: 13px; }
-    button { border: 0; border-radius: 12px; background: var(--button); color: var(--button-text); font: 600 15px/1 inherit; padding: 12px 16px; }
-    button:disabled { opacity: 0.55; }
-    pre { flex: 1; overflow: auto; margin: 0; padding: 16px; border-radius: 16px; background: var(--card); color: var(--text); font: 13px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre; }
-    .key { color: var(--key); }
-    .string { color: var(--string); }
-    .number { color: var(--number); }
-    .literal { color: var(--literal); }
-  </style>
-</head>
-<body>
-  <main>
-    <header>
-      <div>
-        <h1>Emoji info</h1>
-        <p id="status">Loading JSON...</p>
-      </div>
-      <button id="copy" type="button" disabled>Copy JSON</button>
-    </header>
-    <pre id="json"></pre>
-  </main>
-  <script>
-    const output = document.querySelector("#json");
-    const button = document.querySelector("#copy");
-    const status = document.querySelector("#status");
-    const telegram = window.Telegram?.WebApp;
-    const id = new URLSearchParams(location.search).get("id") || "";
-    let raw = "";
-
-    telegram?.ready();
-    telegram?.expand();
-
-    button.addEventListener("click", async () => {
-      if (!raw) return;
-      let copied = false;
-      if (navigator.clipboard?.writeText) {
-        try {
-          await navigator.clipboard.writeText(raw);
-          copied = true;
-        } catch {}
-      }
-      if (!copied) {
-        const area = document.createElement("textarea");
-        area.value = raw;
-        area.setAttribute("readonly", "");
-        area.style.position = "fixed";
-        area.style.opacity = "0";
-        document.body.append(area);
-        area.select();
-        copied = document.execCommand("copy");
-        area.remove();
-      }
-      button.textContent = copied ? "Copied" : "Copy failed";
-      status.textContent = copied ? "JSON copied" : "Could not copy JSON";
-      if (copied) telegram?.HapticFeedback?.notificationOccurred("success");
-    });
-
-    function escapeHtml(value) {
-      return String(value).replace(/[&<>]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[char]);
-    }
-
-    function highlight(value) {
-      return escapeHtml(value).replace(/("(?:\\\\.|[^"\\\\])*")\\s*:|("(?:\\\\.|[^"\\\\])*")|\\b(true|false|null)\\b|-?\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?/g, (token, key, string, literal) => {
-        if (key) return '<span class="key">' + key + "</span>:";
-        if (string) return '<span class="string">' + string + "</span>";
-        if (literal) return '<span class="literal">' + literal + "</span>";
-        return '<span class="number">' + token + "</span>";
-      });
-    }
-
-    fetch("/emoji.json?id=" + encodeURIComponent(id))
-      .then(async (response) => {
-        const payload = await response.json();
-        if (!response.ok) throw new Error(payload.description || "Failed to load JSON.");
-        raw = JSON.stringify(payload, null, 2);
-        output.innerHTML = highlight(raw);
-        button.disabled = false;
-        status.textContent = "Tap a value or copy the full JSON";
-      })
-      .catch((error) => {
-        output.textContent = error.message;
-        status.textContent = "Could not load JSON";
-      });
-
-    output.addEventListener("click", (event) => {
-      const token = event.target.closest(".string, .number, .literal");
-      if (!token || !navigator.clipboard?.writeText) return;
-      const value = token.classList.contains("string") ? JSON.parse(token.textContent) : token.textContent;
-      navigator.clipboard.writeText(String(value)).then(() => {
-        status.textContent = "Copied value";
-      }).catch(() => {});
-    });
-  </script>
-</body>
-</html>`;
 
 function buildReplyAction(message, text, env, options = {}) {
   const chunks = splitReply(text, 4096, options);
@@ -462,9 +354,7 @@ function buildSendMessagePayload(message, text, options = {}) {
 async function sendSingleTextReply(payload, env) {
   const response = await fetch(telegramApiUrl(env, "sendMessage"), {
     method: "POST",
-    headers: {
-      "content-type": "application/json; charset=utf-8",
-    },
+    headers: JSON_HEADERS,
     body: JSON.stringify(payload),
   });
 
@@ -506,8 +396,15 @@ function verifySecret(request, env) {
 }
 
 function getWebhookPath(env) {
-  const configured = String(env.WEBHOOK_PATH || DEFAULT_WEBHOOK_PATH);
-  return configured.startsWith("/") ? configured : `/${configured}`;
+  const configured = env.WEBHOOK_PATH;
+  if (cachedWebhookReady && configured === cachedWebhookValue) {
+    return cachedWebhookPath;
+  }
+  cachedWebhookReady = true;
+  cachedWebhookValue = configured;
+  const path = String(configured || DEFAULT_WEBHOOK_PATH);
+  cachedWebhookPath = path.startsWith("/") ? path : `/${path}`;
+  return cachedWebhookPath;
 }
 
 function isPrivateChatOnly(env) {
@@ -515,7 +412,7 @@ function isPrivateChatOnly(env) {
 }
 
 function extractMessage(update) {
-  for (const key of ["message", "edited_message", "channel_post", "edited_channel_post"]) {
+  for (const key of MESSAGE_KEYS) {
     const candidate = update?.[key];
     if (candidate && typeof candidate === "object") {
       return candidate;
@@ -550,8 +447,25 @@ function isPrivateChat(message) {
   return message?.chat?.type === "private";
 }
 
-function matchesCommand(text, command) {
-  return new RegExp(`^/${command}(?:@\\w+)?(?:\\s|$)`, "u").test(text);
+function commandNameOf(text) {
+  return COMMAND_RE.exec(text)?.[1] ?? "";
+}
+
+function uniqueEmojiIds(customEmojiIds, limit) {
+  const ids = [];
+  const seen = new Set();
+  for (const rawId of customEmojiIds) {
+    const id = String(rawId || "");
+    if (seen.has(id) || !CUSTOM_EMOJI_ID_RE.test(id)) {
+      continue;
+    }
+    seen.add(id);
+    ids.push(id);
+    if (ids.length === limit) {
+      break;
+    }
+  }
+  return ids;
 }
 
 function parseCommand(text, entities) {
@@ -577,24 +491,28 @@ function parseCommand(text, entities) {
 }
 
 function buildEmojiDetailEntities(text, entities) {
-  const customEmoji = entities
-    .filter((entity) => entity?.type === "custom_emoji" && entity.custom_emoji_id)
-    .map((entity) => ({
-      offset: Number(entity.offset),
-      length: Number(entity.length),
-      customEmojiId: String(entity.custom_emoji_id),
-    }))
-    .sort((left, right) => left.offset - right.offset);
+  const customEmoji = [];
+  for (const entity of entities) {
+    if (entity?.type === "custom_emoji" && entity.custom_emoji_id) {
+      customEmoji.push({
+        offset: Number(entity.offset),
+        length: Number(entity.length),
+        customEmojiId: String(entity.custom_emoji_id),
+      });
+    }
+  }
+  customEmoji.sort((left, right) => left.offset - right.offset);
 
+  const units = utf16Units(text);
   const detailEntities = [];
-  let sourceCursor = 0;
+  let unitCursor = 0;
   let replyCursor = 0;
   for (const emoji of customEmoji) {
-    if (emoji.offset < sourceCursor) {
+    if (emoji.offset < unitCursor) {
       continue;
     }
 
-    replyCursor += utf16Length(text.slice(utf16OffsetToIndex(text, sourceCursor), utf16OffsetToIndex(text, emoji.offset)));
+    replyCursor += utf16SliceLength(units, unitCursor, emoji.offset);
     detailEntities.push({
       type: "custom_emoji",
       offset: replyCursor,
@@ -602,33 +520,40 @@ function buildEmojiDetailEntities(text, entities) {
       custom_emoji_id: emoji.customEmojiId,
     });
     replyCursor += emoji.length;
-    sourceCursor = emoji.offset + emoji.length;
+    unitCursor = emoji.offset + emoji.length;
   }
 
   return detailEntities;
 }
 
-function utf16OffsetToIndex(text, offset) {
-  const units = utf16Units(text);
-  return units.slice(0, offset).join("").length;
+function utf16SliceLength(units, start, end) {
+  let total = 0;
+  const last = Math.min(end, units.length);
+  for (let index = Math.max(0, start); index < last; index += 1) {
+    total += units[index].length;
+  }
+  return total;
 }
 
 function hasTextOutsideCustomEmoji(text, entities) {
-  const ranges = entities
-    .filter((entity) => entity?.type === "custom_emoji")
-    .map((entity) => [Number(entity.offset), Number(entity.offset) + Number(entity.length)])
-    .sort((left, right) => left[0] - right[0]);
+  const ranges = [];
+  for (const entity of entities) {
+    if (entity?.type !== "custom_emoji") {
+      continue;
+    }
+    ranges.push([Number(entity.offset), Number(entity.offset) + Number(entity.length)]);
+  }
+  ranges.sort((left, right) => left[0] - right[0]);
+
   const units = utf16Units(text);
   let cursor = 0;
-  let outside = "";
   for (const [start, end] of ranges) {
-    if (start > cursor) {
-      outside += units.slice(cursor, start).join("");
+    if (start > cursor && units.slice(cursor, start).join("").trim()) {
+      return true;
     }
     cursor = Math.max(cursor, end);
   }
-  outside += units.slice(cursor).join("");
-  return outside.trim().length > 0;
+  return units.slice(cursor).join("").trim().length > 0;
 }
 
 function utf16Units(value) {
@@ -645,33 +570,27 @@ function utf16Units(value) {
 }
 
 function utf16Length(value) {
-  return [...String(value)].reduce((total, char) => total + (char.codePointAt(0) > 0xffff ? 2 : 1), 0);
+  let total = 0;
+  for (const char of String(value)) {
+    total += char.codePointAt(0) > 0xffff ? 2 : 1;
+  }
+  return total;
 }
 
 function isTelegramTextLimitError(status, details) {
-  if (status !== 400) {
-    return false;
-  }
-
-  return /text is limited to 1-4096 characters after entities parsing|message is too long/iu.test(
-    String(details),
-  );
+  return status === 400 && TELEGRAM_LIMIT_RE.test(String(details));
 }
 
 async function canUseReplyQuota(env) {
   const limit = parseNonNegativeInteger(env.DAILY_REQUEST_LIMIT, DEFAULT_DAILY_REQUEST_LIMIT);
-  if (limit <= 0) {
+  if (limit <= 0 || !env.DAILY_QUOTA_LIMITER) {
+    if (limit > 0) {
+      console.warn("DAILY_REQUEST_LIMIT is set, but DAILY_QUOTA_LIMITER binding is missing.");
+    }
     return true;
   }
 
-  if (!env.DAILY_QUOTA_LIMITER) {
-    console.warn("DAILY_REQUEST_LIMIT is set, but DAILY_QUOTA_LIMITER binding is missing.");
-    return true;
-  }
-
-  const dayKey = formatDateKeyInTimeZone(new Date(), VIETNAM_TIME_ZONE);
-  const stub = env.DAILY_QUOTA_LIMITER.getByName(DAILY_QUOTA_OBJECT_NAME);
-  const result = await stub.claim(limit);
+  const result = await env.DAILY_QUOTA_LIMITER.getByName(DAILY_QUOTA_OBJECT_NAME).claim(limit);
   if (!result.allowed) {
     console.warn(
       `Daily request limit reached for ${result.dayKey} (${VIETNAM_TIME_ZONE}): ${result.count}/${result.limit}`,
@@ -686,10 +605,10 @@ function parseBoolean(value, fallback) {
   }
 
   const normalized = String(value).trim().toLowerCase();
-  if (["1", "true", "yes", "on"].includes(normalized)) {
+  if (TRUE_VALUES.has(normalized)) {
     return true;
   }
-  if (["0", "false", "no", "off"].includes(normalized)) {
+  if (FALSE_VALUES.has(normalized)) {
     return false;
   }
   return fallback;
@@ -709,16 +628,27 @@ function parseNonNegativeInteger(value, fallback) {
 }
 
 function formatDateKeyInTimeZone(date, timeZone) {
-  const formatter = new Intl.DateTimeFormat("en", {
-    timeZone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  });
+  const formatter = timeZone === VIETNAM_TIME_ZONE
+    ? dateKeyFormatter
+    : new Intl.DateTimeFormat("en", {
+        timeZone,
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+      });
   const parts = formatter.formatToParts(date);
-  const year = parts.find((part) => part.type === "year")?.value;
-  const month = parts.find((part) => part.type === "month")?.value;
-  const day = parts.find((part) => part.type === "day")?.value;
+  let year = "";
+  let month = "";
+  let day = "";
+  for (const part of parts) {
+    if (part.type === "year") {
+      year = part.value;
+    } else if (part.type === "month") {
+      month = part.value;
+    } else if (part.type === "day") {
+      day = part.value;
+    }
+  }
 
   if (!year || !month || !day) {
     throw new Error(`Unable to format date key for time zone ${timeZone}`);
@@ -730,18 +660,14 @@ function formatDateKeyInTimeZone(date, timeZone) {
 function telegramWebhookResponse(payload) {
   return new Response(JSON.stringify({ method: "sendMessage", ...payload }), {
     status: 200,
-    headers: {
-      "content-type": "application/json; charset=utf-8",
-    },
+    headers: JSON_HEADERS,
   });
 }
 
 function textResponse(body, status = 200) {
   return new Response(body, {
     status,
-    headers: {
-      "content-type": "text/plain; charset=utf-8",
-    },
+    headers: TEXT_HEADERS,
   });
 }
 
@@ -753,14 +679,9 @@ export class DailyQuotaLimiter extends DurableObject {
 
   async claim(limit) {
     const todayKey = formatDateKeyInTimeZone(new Date(), VIETNAM_TIME_ZONE);
-    const storedDayKey = String((await this.ctx.storage.get("dayKey")) || "");
-    let current = Number((await this.ctx.storage.get("count")) || 0);
-
-    if (storedDayKey !== todayKey) {
-      current = 0;
-      await this.ctx.storage.put("dayKey", todayKey);
-      await this.ctx.storage.put("count", current);
-    }
+    const stored = await this.ctx.storage.get(["dayKey", "count"]);
+    const storedDayKey = String(stored.get("dayKey") || "");
+    const current = storedDayKey === todayKey ? Number(stored.get("count") || 0) : 0;
 
     if (limit > 0 && current >= limit) {
       return {
@@ -772,8 +693,10 @@ export class DailyQuotaLimiter extends DurableObject {
     }
 
     const nextCount = current + 1;
-    await this.ctx.storage.put("dayKey", todayKey);
-    await this.ctx.storage.put("count", nextCount);
+    await this.ctx.storage.put({
+      dayKey: todayKey,
+      count: nextCount,
+    });
     return {
       allowed: true,
       count: nextCount,
