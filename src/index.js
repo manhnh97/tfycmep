@@ -9,10 +9,12 @@ const DEFAULT_DAILY_REQUEST_LIMIT = 0;
 const DAILY_QUOTA_OBJECT_NAME = "daily-request-limit";
 const VIETNAM_TIME_ZONE = "Asia/Ho_Chi_Minh";
 const START_TEXT =
-  "Send a custom emoji to get its id, HTML, and MarkdownV2.\n\n" +
-  "If the message also has text, use /text to convert the whole message to Telegram HTML.\n\n" +
-  "Use /help for details.\n" +
-  "Questions: ask @manhjisme.";
+  "Hi. I turn custom emoji into copyable code, and code back into emoji.\n\n" +
+  "/encode — send emoji with text, get Telegram HTML.\n" +
+  "/decode — send <tg-emoji> HTML, get the emoji message.\n\n" +
+  "You can also send only a custom emoji to copy its id, HTML, and MarkdownV2.\n" +
+  "Tap the menu button to pick a command.\n" +
+  "Need help? Send /help or ask @manhjisme.";
 const JSON_HEADERS = { "content-type": "application/json; charset=utf-8" };
 const TEXT_HEADERS = { "content-type": "text/plain; charset=utf-8" };
 const HTML_HEADERS = {
@@ -34,15 +36,30 @@ const dateKeyFormatter = new Intl.DateTimeFormat("en", {
 });
 
 const HELP_TEXT =
-  "How to use this bot:\n" +
-  "1. Send only custom/premium emoji. The bot replies with the emoji and buttons for Info, the sticker link, Copy ID, HTML, and MDv2.\n" +
-  "2. Send /text with custom/premium emoji and other text. The bot replies with Telegram HTML such as <tg-emoji>.\n" +
-  "3. Send HTML that contains <tg-emoji emoji-id=\"...\"> tags. The bot replies with a message that contains premium emoji.\n\n" +
+  "Pick a command from the menu button:\n\n" +
+  "/encode\n" +
+  "Emoji and text become Telegram HTML.\n" +
+  "Example: /encode Hello, then add your custom emoji.\n\n" +
+  "/decode\n" +
+  "HTML with <tg-emoji> becomes a premium emoji message.\n" +
+  "Example: /decode <tg-emoji emoji-id=\"123\">😀</tg-emoji>\n\n" +
+  "Custom emoji only\n" +
+  "Send just the emoji. I reply with the same emoji and buttons for Info, the sticker link, Copy ID, HTML, and MarkdownV2.\n\n" +
   "Questions: ask @manhjisme.";
+
+const BOT_COMMANDS = [
+  { command: "start", description: "See what this bot can do" },
+  { command: "encode", description: "Turn emoji and text into HTML" },
+  { command: "decode", description: "Turn HTML back into emoji" },
+  { command: "help", description: "Show simple usage examples" },
+];
+const BOT_COMMANDS_KEY = JSON.stringify({ commands: BOT_COMMANDS });
 
 let cachedWebhookReady = false;
 let cachedWebhookPath = "";
 let cachedWebhookValue;
+let cachedCommandsReady = false;
+let cachedCommandsToken = "";
 let cachedOriginReady = false;
 let cachedWorkerOrigin = "";
 let cachedWorkerOriginValue;
@@ -95,6 +112,7 @@ export default {
           }),
         );
       }
+      ctx?.waitUntil?.(ensureBotCommands(env));
       if (action?.replyPayload) {
         return telegramWebhookResponse(action.replyPayload);
       }
@@ -123,7 +141,14 @@ async function handleUpdate(update, env) {
   }
 
   const commandName = commandNameOf(text);
-  if (commandName === "start" || commandName === "help" || commandName === "text") {
+  if (
+    commandName === "start" ||
+    commandName === "help" ||
+    commandName === "encode" ||
+    commandName === "text" ||
+    commandName === "decode" ||
+    commandName === "decrypt"
+  ) {
     if (!(await canUseReplyQuota(env))) {
       return null;
     }
@@ -135,8 +160,23 @@ async function handleUpdate(update, env) {
     }
 
     const command = parseCommand(text, entities);
+    if (commandName === "decode" || commandName === "decrypt") {
+      if (!hasTgEmojiHtml(command.rest)) {
+        return buildReplyAction(
+          message,
+          "Send /decode, then paste HTML that contains <tg-emoji> tags.\n\nExample:\n/decode <tg-emoji emoji-id=\"123\">😀</tg-emoji>",
+          env,
+        );
+      }
+      return buildReplyAction(message, command.rest, env, { parseMode: "HTML", preserveTags: true });
+    }
+
     if (!command.rest || extractCustomEmoji(command.rest, command.entities).length === 0) {
-      return buildReplyAction(message, "Send /text followed by custom emoji and text.", env);
+      return buildReplyAction(
+        message,
+        "Send /encode, then add your custom emoji and the text around it.\n\nExample:\n/encode Hello, then add a custom emoji",
+        env,
+      );
     }
     return buildReplyAction(message, buildReply(command.rest, command.entities), env);
   }
@@ -380,6 +420,29 @@ async function sendSingleTextReply(payload, env) {
 
 function telegramApiUrl(env, method) {
   return `https://api.telegram.org/bot${env.BOT_TOKEN}/${method}`;
+}
+
+async function ensureBotCommands(env) {
+  if (!env.BOT_TOKEN || (cachedCommandsReady && cachedCommandsToken === env.BOT_TOKEN)) {
+    return;
+  }
+
+  cachedCommandsToken = env.BOT_TOKEN;
+  cachedCommandsReady = true;
+  try {
+    const response = await fetch(telegramApiUrl(env, "setMyCommands"), {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: BOT_COMMANDS_KEY,
+    });
+    if (!response.ok) {
+      cachedCommandsReady = false;
+      console.warn(`Unable to update the command menu: ${response.status} ${await response.text()}`);
+    }
+  } catch (error) {
+    cachedCommandsReady = false;
+    console.warn("Unable to update the command menu.", error);
+  }
 }
 
 function verifySecret(request, env) {
