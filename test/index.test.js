@@ -257,7 +257,7 @@ test("the first update registers encode and decode in the command menu", async (
     const payload = await response.json();
     assert.match(payload.text, /\/encode/);
     assert.match(payload.text, /\/decode/);
-    assert.match(payload.text, /menu button/i);
+    assert.match(payload.text, /Encode or Decode/i);
 
     const menuCall = calls.find((call) => call.url.endsWith("/setMyCommands"));
     assert.ok(menuCall);
@@ -273,6 +273,11 @@ test("the first update registers encode and decode in the command menu", async (
       menuCall.body.commands.find((command) => command.command === "decode").description,
       "Turn HTML back into emoji",
     );
+    assert.deepEqual(payload.reply_markup, {
+      keyboard: [[{ text: "Encode" }, { text: "Decode" }]],
+      resize_keyboard: true,
+      is_persistent: true,
+    });
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -283,14 +288,26 @@ test("/start and /help explain encode and decode in plain language", async () =>
   const startPayload = await startResponse.json();
   assert.match(startPayload.text, /\/encode/);
   assert.match(startPayload.text, /\/decode/);
-  assert.match(startPayload.text, /menu button/i);
+  assert.match(startPayload.text, /Encode or Decode/i);
+  assert.deepEqual(startPayload.reply_markup.keyboard, [[{ text: "Encode" }, { text: "Decode" }]]);
 
   const helpResponse = await worker.fetch(telegramRequest({ text: "/help" }), workerEnv);
   const helpPayload = await helpResponse.json();
-  assert.match(helpPayload.text, /Pick a command from the menu button/);
+  assert.match(helpPayload.text, /Tap Encode or Decode below/);
   assert.match(helpPayload.text, /\/encode/);
   assert.match(helpPayload.text, /\/decode/);
   assert.match(helpPayload.text, /Example: \/decode/);
+  assert.deepEqual(helpPayload.reply_markup.keyboard, [[{ text: "Encode" }, { text: "Decode" }]]);
+});
+
+test("Encode and Decode keyboard buttons show the command prompts", async () => {
+  const encodeResponse = await worker.fetch(telegramRequest({ text: "Encode" }), workerEnv);
+  const encodePayload = await encodeResponse.json();
+  assert.match(encodePayload.text, /Send \/encode/);
+
+  const decodeResponse = await worker.fetch(telegramRequest({ text: "Decode" }), workerEnv);
+  const decodePayload = await decodeResponse.json();
+  assert.match(decodePayload.text, /Send \/decode/);
 });
 
 test("/encode converts custom emoji and surrounding text to Telegram HTML", async () => {

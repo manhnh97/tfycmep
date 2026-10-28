@@ -13,7 +13,7 @@ const START_TEXT =
   "/encode — send emoji with text, get Telegram HTML.\n" +
   "/decode — send <tg-emoji> HTML, get the emoji message.\n\n" +
   "You can also send one or more custom emoji to get each emoji's id, HTML, and MarkdownV2.\n" +
-  "Tap the menu button to pick a command.\n" +
+  "Tap Encode or Decode below, or use the menu button.\n" +
   "Need help? Send /help or ask @manhjisme.";
 const JSON_HEADERS = { "content-type": "application/json; charset=utf-8" };
 const TEXT_HEADERS = { "content-type": "text/plain; charset=utf-8" };
@@ -36,7 +36,7 @@ const dateKeyFormatter = new Intl.DateTimeFormat("en", {
 });
 
 const HELP_TEXT =
-  "Pick a command from the menu button:\n\n" +
+  "Tap Encode or Decode below:\n\n" +
   "/encode\n" +
   "Emoji and text become Telegram HTML.\n" +
   "Example: /encode Hello, then add your custom emoji.\n\n" +
@@ -53,6 +53,11 @@ const BOT_COMMANDS = [
   { command: "decode", description: "Turn HTML back into emoji" },
   { command: "help", description: "Show simple usage examples" },
 ];
+const COMMAND_KEYBOARD = {
+  keyboard: [[{ text: "Encode" }, { text: "Decode" }]],
+  resize_keyboard: true,
+  is_persistent: true,
+};
 const BOT_COMMANDS_KEY = JSON.stringify({ commands: BOT_COMMANDS });
 
 let cachedWebhookReady = false;
@@ -141,26 +146,30 @@ async function handleUpdate(update, env) {
   }
 
   const commandName = commandNameOf(text);
+  const menuCommand = menuCommandName(text);
   if (
     commandName === "start" ||
     commandName === "help" ||
     commandName === "encode" ||
     commandName === "text" ||
     commandName === "decode" ||
-    commandName === "decrypt"
+    commandName === "decrypt" ||
+    menuCommand
   ) {
     if (!(await canUseReplyQuota(env))) {
       return null;
     }
-    if (commandName === "start") {
-      return buildReplyAction(message, START_TEXT, env);
-    }
-    if (commandName === "help") {
-      return buildReplyAction(message, HELP_TEXT, env);
+    if (commandName === "start" || commandName === "help") {
+      return buildReplyAction(message, commandName === "start" ? START_TEXT : HELP_TEXT, env, {
+        replyMarkup: COMMAND_KEYBOARD,
+      });
     }
 
-    const command = parseCommand(text, entities);
-    if (commandName === "decode" || commandName === "decrypt") {
+    const command = menuCommand
+      ? { rest: "", entities: [] }
+      : parseCommand(text, entities);
+    const selectedCommand = menuCommand || commandName;
+    if (selectedCommand === "decode" || selectedCommand === "decrypt") {
       if (!hasTgEmojiHtml(command.rest)) {
         return buildReplyAction(
           message,
@@ -526,6 +535,17 @@ function messageTextAndEntities(message) {
 
 function isPrivateChat(message) {
   return message?.chat?.type === "private";
+}
+
+function menuCommandName(text) {
+  const label = String(text || "").trim().toLowerCase();
+  if (label === "encode") {
+    return "encode";
+  }
+  if (label === "decode") {
+    return "decode";
+  }
+  return "";
 }
 
 function commandNameOf(text) {

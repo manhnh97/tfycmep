@@ -18,7 +18,7 @@ This project no longer runs as a long-lived Telethon client and no longer depend
 - Filters to private chats by default.
 - Supports an optional daily reply cap backed by Durable Object storage.
 - Replies when a message contains custom/premium emoji or `<tg-emoji>` HTML.
-- Supports `/start`, `/encode`, `/decode`, and `/help`. `/text` and `/decrypt` still work as aliases.
+- Supports `/start`, `/encode`, `/decode`, and `/help`. `/text` and `/decrypt` still work as aliases. `/start` and `/help` also show Encode and Decode on a reply keyboard.
 - Points support questions to `@manhjisme`.
 - Preserves common Telegram formatting when converting entities to HTML.
 
@@ -171,8 +171,9 @@ Then send three qualifying private messages. The first two should get replies an
 
 ## Behavior
 
-- `/start` shows a short introduction and points users to `@manhjisme`.
-- `/help` shows usage instructions and points users to `@manhjisme`.
+- `/start` shows a short introduction, an Encode and Decode keyboard, and points users to `@manhjisme`.
+- `/help` shows usage instructions, the same keyboard, and points users to `@manhjisme`.
+- Tapping Encode or Decode works the same as sending `/encode` or `/decode` without extra text.
 - `/encode` converts custom/premium emoji together with the surrounding text into Telegram HTML. `/text` is an alias.
 - `/decode` sends the following `<tg-emoji>` HTML back with `parse_mode=HTML`, so Telegram renders premium emoji. Bold, italic, and blockquote tags in that HTML are kept. `/decrypt` is an alias.
 - Non-private chats are ignored when `PRIVATE_CHAT_ONLY=true`.
