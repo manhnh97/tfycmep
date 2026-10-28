@@ -132,8 +132,47 @@ export function stickerLink(setName) {
   return `https://t.me/addemoji/${encodeURIComponent(String(setName || ""))}`;
 }
 
-export function buildEmojiMessageText(items) {
-  return items.map((item) => item.text || item.customEmojiId).join("");
+export function buildEmojiDetailMessage(items) {
+  return items
+    .map((item, index) => {
+      const label = items.length > 1 ? `Emoji ${index + 1}` : "Emoji";
+      const emoji = item.text || item.customEmojiId;
+      return `${label}\n${emoji}\nID: ${item.customEmojiId}\nHTML: ${item.html}\nMDv2: ${item.markdownV2}`;
+    })
+    .join("\n\n");
+}
+
+export function buildEmojiDetailEntities(items) {
+  const entities = [];
+  let cursor = 0;
+  items.forEach((item, index) => {
+    const label = items.length > 1 ? `Emoji ${index + 1}` : "Emoji";
+    const emoji = item.text || item.customEmojiId;
+    const emojiOffset = cursor + utf16Length(`${label}\n`);
+    if (item.text) {
+      entities.push({
+        type: "custom_emoji",
+        offset: emojiOffset,
+        length: utf16Length(emoji),
+        custom_emoji_id: item.customEmojiId,
+      });
+    }
+    cursor += utf16Length(
+      `${label}\n${emoji}\nID: ${item.customEmojiId}\nHTML: ${item.html}\nMDv2: ${item.markdownV2}`,
+    );
+    if (index < items.length - 1) {
+      cursor += 2;
+    }
+  });
+  return entities;
+}
+
+function utf16Length(value) {
+  let total = 0;
+  for (const char of String(value)) {
+    total += char.codePointAt(0) > 0xffff ? 2 : 1;
+  }
+  return total;
 }
 
 export function buildEmojiKeyboard(items, options = {}) {

@@ -2,7 +2,7 @@
 
 Telegram webhook bot for Cloudflare Workers. It listens for Telegram Bot API updates and handles these conversions:
 
-1. A message that is only custom/premium emoji gets the emoji plus Info, URL, Copy ID, HTML, and MDv2.
+1. A message that contains one or more custom/premium emoji gets a list of each emoji plus Info, URL, Copy ID, HTML, and MDv2.
 2. `/encode` converts a message that contains custom/premium emoji and other text into Telegram HTML (`<tg-emoji>`).
 3. `/decode` converts Telegram HTML that contains `<tg-emoji>` into a message with premium emoji. Pasting that HTML without a command does the same.
 
@@ -145,7 +145,7 @@ What increments the counter:
 - `/encode` (`/text` still works)
 - `/decode` (`/decrypt` still works)
 - `/help`
-- private messages with custom emoji
+- private messages with one or more custom emoji
 - private messages that contain `<tg-emoji>` HTML
 
 What does not increment the counter:
@@ -181,10 +181,10 @@ Then send three qualifying private messages. The first two should get replies an
 - The counter is stored in Durable Object storage and is reset automatically when the Vietnam date changes.
 - Normal deploys keep the stored counter; the count is not reset just because new code is deployed.
 - Messages without custom emoji and without `<tg-emoji>` HTML are ignored.
-- A message that is only custom/premium emoji is sent as a normal message containing the same custom emoji and buttons.
-- Info opens a mini app at `/emoji` with syntax-highlighted sticker JSON from `getCustomEmojiStickers`. It includes Copy JSON and tap-to-copy values. The Info button uses the primary style.
+- A message that contains one or more custom/premium emoji is answered with one block per emoji. Each block shows the emoji, its id, HTML, and MarkdownV2, plus buttons.
+- Buttons are numbered when there is more than one emoji. Info opens a mini app at `/emoji` with syntax-highlighted sticker JSON from `getCustomEmojiStickers`. It includes Copy JSON and tap-to-copy values. The Info button uses the primary style.
 - URL is on the same row and opens `https://t.me/addemoji/<set_name>` for the sticker set. Copy ID, HTML, and MDv2 copy those values and use the success style.
-- Custom/premium emoji mixed with other text is ignored. Use `/encode` to convert that message to Telegram HTML.
+- The same custom emoji is listed once. Use `/encode` when you want the whole message, including surrounding text, converted to Telegram HTML.
 - Messages that contain `<tg-emoji emoji-id="...">` HTML are sent back with `parse_mode=HTML`, so Telegram renders premium emoji. Use `/decode` when the HTML is attached to a command.
 
 Supported entity conversions currently include:

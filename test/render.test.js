@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { buildEmojiInfo, buildEmojiKeyboard, buildEmojiMessageText, buildReply, extractCustomEmoji, hasTgEmojiHtml, splitReply } from "../src/render.js";
+import { buildEmojiDetailEntities, buildEmojiDetailMessage, buildEmojiInfo, buildEmojiKeyboard, buildReply, extractCustomEmoji, hasTgEmojiHtml, splitReply } from "../src/render.js";
 
 test("buildReply wraps custom emoji", () => {
   const text = "Hi 😀";
@@ -53,7 +53,7 @@ test("extractCustomEmoji returns occurrences", () => {
   assert.equal(customEmoji[0].text, "😀");
 });
 
-test("buildEmojiDetailText and keyboard describe one custom emoji", () => {
+test("buildEmojiDetailMessage and keyboard describe one custom emoji", () => {
   const text = "🏦";
   const entities = [
     {
@@ -66,7 +66,18 @@ test("buildEmojiDetailText and keyboard describe one custom emoji", () => {
   const items = buildEmojiInfo(text, entities);
 
   assert.equal(items.length, 1);
-  assert.equal(buildEmojiMessageText(items), "🏦");
+  assert.equal(
+    buildEmojiDetailMessage(items),
+    'Emoji\n🏦\nID: 5332455502917949981\nHTML: <tg-emoji emoji-id="5332455502917949981">🏦</tg-emoji>\nMDv2: ![🏦](tg://emoji?id=5332455502917949981)',
+  );
+  assert.deepEqual(buildEmojiDetailEntities(items), [
+    {
+      type: "custom_emoji",
+      offset: 6,
+      length: 2,
+      custom_emoji_id: "5332455502917949981",
+    },
+  ]);
 
   const keyboard = buildEmojiKeyboard([{ ...items[0], setName: "FinanceEmoji", stickerUrl: "https://t.me/addemoji/FinanceEmoji" }], {
     rawJsonUrl: (item) => `https://example.com/emoji?id=${item.customEmojiId}`,
@@ -91,6 +102,32 @@ test("buildEmojiDetailText and keyboard describe one custom emoji", () => {
   assert.equal(
     keyboard.inline_keyboard[2][1].copy_text.text,
     "![🏦](tg://emoji?id=5332455502917949981)",
+  );
+});
+
+test("buildEmojiDetailMessage lists every custom emoji", () => {
+  const items = buildEmojiInfo("😀😎", [
+    { type: "custom_emoji", offset: 0, length: 2, custom_emoji_id: "111" },
+    { type: "custom_emoji", offset: 2, length: 2, custom_emoji_id: "222" },
+  ]);
+  const message = buildEmojiDetailMessage(items);
+
+  assert.match(message, /Emoji 1\n😀\nID: 111/);
+  assert.match(message, /Emoji 2\n😎\nID: 222/);
+  assert.deepEqual(
+    buildEmojiDetailEntities(items).map((entity) => entity.custom_emoji_id),
+    ["111", "222"],
+  );
+  assert.deepEqual(
+    buildEmojiKeyboard(items).inline_keyboard.map((row) => row.map((button) => button.text)),
+    [
+      ["Info 1"],
+      ["Copy ID 1"],
+      ["HTML 1", "MDv2 1"],
+      ["Info 2"],
+      ["Copy ID 2"],
+      ["HTML 2", "MDv2 2"],
+    ],
   );
 });
 

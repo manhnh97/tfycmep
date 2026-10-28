@@ -120,7 +120,7 @@ test("case 1 sends emoji details when the message is only custom emoji", async (
     assert.equal(response.status, 200);
     const payload = await response.json();
     assert.equal(payload.method, "sendMessage");
-    assert.equal(payload.text, "😀");
+    assert.equal(payload.text, 'Emoji\n😀\nID: 1234567890\nHTML: <tg-emoji emoji-id="1234567890">😀</tg-emoji>\nMDv2: ![😀](tg://emoji?id=1234567890)');
     assert.equal(payload.parse_mode, undefined);
     assert.deepEqual(
       payload.reply_markup.inline_keyboard.map((row) => row.map((button) => button.text)),
@@ -138,7 +138,7 @@ test("case 1 sends emoji details when the message is only custom emoji", async (
     assert.deepEqual(payload.entities, [
       {
         type: "custom_emoji",
-        offset: 0,
+        offset: 6,
         length: 2,
         custom_emoji_id: "1234567890",
       },
@@ -430,44 +430,124 @@ test("emoji mini app returns sticker JSON and a copy button", async () => {
   }
 });
 
-test("custom emoji mixed with text is ignored unless /encode is used", async () => {
-  const response = await worker.fetch(
-    telegramRequest({
-      text: "Hi 😀",
-      entities: [
-        {
-          type: "custom_emoji",
-          offset: 3,
-          length: 2,
-          custom_emoji_id: "1234567890",
-        },
-      ],
-    }),
-    workerEnv,
-  );
+test("a message with several custom emoji returns information for each one", async () => {
+  const originalFetch = globalThis.fetch;
+  const requestedIds = [];
+  globalThis.fetch = async (_url, options = {}) => {
+    requestedIds.push(...JSON.parse(String(options.body ?? "{}")).custom_emoji_ids);
+    return new Response(
+      JSON.stringify({
+        ok: true,
+        result: [
+          { custom_emoji_id: "111", set_name: "SetA" },
+          { custom_emoji_id: "222", set_name: "SetB" },
+        ],
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    );
+  };
 
-  assert.equal(response.status, 200);
-  assert.equal(await response.text(), "ok");
+  try {
+    const response = await worker.fetch(
+      telegramRequest({
+        text: "Hi 😀 and 😎",
+        entities: [
+          { type: "custom_emoji", offset: 3, length: 2, custom_emoji_id: "111" },
+          { type: "custom_emoji", offset: 10, length: 2, custom_emoji_id: "222" },
+        ],
+      }),
+      workerEnv,
+    );
+
+    assert.equal(response.status, 200);
+    const payload = await response.json();
+    assert.equal(payload.method, "sendMessage");
+    assert.match(payload.text, /Emoji 1\n😀\nID: 111/);
+    assert.match(payload.text, /Emoji 2\n😎\nID: 222/);
+    assert.deepEqual(
+      payload.entities.map((entity) => entity.custom_emoji_id),
+      ["111", "222"],
+    );
+    assert.deepEqual(
+      payload.reply_markup.inline_keyboard.map((row) => row.map((button) => button.text)),
+      [
+        ["Info 1", "URL 1"],
+        ["Copy ID 1"],
+        ["HTML 1", "MDv2 1"],
+        ["Info 2", "URL 2"],
+        ["Copy ID 2"],
+        ["HTML 2", "MDv2 2"],
+      ],
+    );
+    assert.equal(payload.reply_markup.inline_keyboard[0][1].url, "https://t.me/addemoji/SetA");
+    assert.equal(payload.reply_markup.inline_keyboard[3][1].url, "https://t.me/addemoji/SetB");
+    assert.deepEqual(requestedIds, ["111", "222"]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
 
-test("custom emoji mixed with pasted tg-emoji HTML is ignored unless /encode is used", async () => {
-  const response = await worker.fetch(
-    telegramRequest({
-      text: 'Hi 😀 <tg-emoji emoji-id="111">😎</tg-emoji>',
-      entities: [
-        {
-          type: "custom_emoji",
-          offset: 3,
-          length: 2,
-          custom_emoji_id: "1234567890",
-        },
-      ],
-    }),
-    workerEnv,
-  );
+test("repeated custom emoji are listed once", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () =>
+    new Response(JSON.stringify({ ok: true, result: [] }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
 
-  assert.equal(response.status, 200);
-  assert.equal(await response.text(), "ok");
+  try {
+    const response = await worker.fetch(
+      telegramRequest({
+        text: "😀😀",
+        entities: [
+          { type: "custom_emoji", offset: 0, length: 2, custom_emoji_id: "111" },
+          { type: "custom_emoji", offset: 2, length: 2, custom_emoji_id: "111" },
+        ],
+      }),
+      workerEnv,
+    );
+
+    const payload = await response.json();
+    assert.equal((payload.text.match(/^Emoji$/gm) || []).length, 1);
+    assert.deepEqual(
+      payload.reply_markup.inline_keyboard.map((row) => row[0].text),
+      ["Info", "Copy ID", "HTML"],
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("custom emoji mixed with pasted tg-emoji HTML still lists the custom emoji", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () =>
+    new Response(JSON.stringify({ ok: true, result: [] }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+
+  try {
+    const response = await worker.fetch(
+      telegramRequest({
+        text: 'Hi 😀 <tg-emoji emoji-id="111">😎</tg-emoji>',
+        entities: [
+          {
+            type: "custom_emoji",
+            offset: 3,
+            length: 2,
+            custom_emoji_id: "1234567890",
+          },
+        ],
+      }),
+      workerEnv,
+    );
+
+    const payload = await response.json();
+    assert.match(payload.text, /ID: 1234567890/);
+    assert.equal(payload.parse_mode, undefined);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
 
 test("messages without custom emoji or tg-emoji HTML are ignored", async () => {

@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 
 import { EMOJI_MINI_APP_HTML } from "./emoji-app.js";
-import { buildEmojiKeyboard, buildEmojiMessageText, buildReply, dedupeEmojiItems, extractCustomEmoji, hasTgEmojiHtml, splitReply, stickerLink } from "./render.js";
+import { buildEmojiDetailEntities, buildEmojiDetailMessage, buildEmojiKeyboard, buildReply, dedupeEmojiItems, extractCustomEmoji, hasTgEmojiHtml, splitReply, stickerLink } from "./render.js";
 
 const DEFAULT_WEBHOOK_PATH = "/telegram";
 const DEFAULT_PRIVATE_CHAT_ONLY = true;
@@ -12,7 +12,7 @@ const START_TEXT =
   "Hi. I turn custom emoji into copyable code, and code back into emoji.\n\n" +
   "/encode — send emoji with text, get Telegram HTML.\n" +
   "/decode — send <tg-emoji> HTML, get the emoji message.\n\n" +
-  "You can also send only a custom emoji to copy its id, HTML, and MarkdownV2.\n" +
+  "You can also send one or more custom emoji to get each emoji's id, HTML, and MarkdownV2.\n" +
   "Tap the menu button to pick a command.\n" +
   "Need help? Send /help or ask @manhjisme.";
 const JSON_HEADERS = { "content-type": "application/json; charset=utf-8" };
@@ -43,8 +43,8 @@ const HELP_TEXT =
   "/decode\n" +
   "HTML with <tg-emoji> becomes a premium emoji message.\n" +
   "Example: /decode <tg-emoji emoji-id=\"123\">😀</tg-emoji>\n\n" +
-  "Custom emoji only\n" +
-  "Send just the emoji. I reply with the same emoji and buttons for Info, the sticker link, Copy ID, HTML, and MarkdownV2.\n\n" +
+  "Custom emoji\n" +
+  "Send one custom emoji, or a message that contains several. I reply with each emoji and buttons for Info, the sticker link, Copy ID, HTML, and MarkdownV2.\n\n" +
   "Questions: ask @manhjisme.";
 
 const BOT_COMMANDS = [
@@ -190,18 +190,14 @@ async function handleUpdate(update, env) {
     return null;
   }
 
-  if (customEmoji.length && !hasTextOutsideCustomEmoji(text, entities)) {
+  if (customEmoji.length) {
     const emojiItems = await attachEmojiSets(dedupeEmojiItems(customEmoji), env);
-    return buildReplyAction(message, buildEmojiMessageText(emojiItems), env, {
-      entities: buildEmojiDetailEntities(text, entities),
+    return buildReplyAction(message, buildEmojiDetailMessage(emojiItems), env, {
+      entities: buildEmojiDetailEntities(emojiItems),
       replyMarkup: buildEmojiKeyboard(emojiItems, {
         rawJsonUrl: (item) => emojiRawJsonUrl(env, item.customEmojiId),
       }),
     });
-  }
-
-  if (customEmoji.length) {
-    return null;
   }
 
   return buildReplyAction(message, text, env, { parseMode: "HTML", preserveTags: true });
@@ -551,85 +547,6 @@ function parseCommand(text, entities) {
     });
   }
   return { rest, entities: shifted };
-}
-
-function buildEmojiDetailEntities(text, entities) {
-  const customEmoji = [];
-  for (const entity of entities) {
-    if (entity?.type === "custom_emoji" && entity.custom_emoji_id) {
-      customEmoji.push({
-        offset: Number(entity.offset),
-        length: Number(entity.length),
-        customEmojiId: String(entity.custom_emoji_id),
-      });
-    }
-  }
-  customEmoji.sort((left, right) => left.offset - right.offset);
-
-  const units = utf16Units(text);
-  const detailEntities = [];
-  let unitCursor = 0;
-  let replyCursor = 0;
-  for (const emoji of customEmoji) {
-    if (emoji.offset < unitCursor) {
-      continue;
-    }
-
-    replyCursor += utf16SliceLength(units, unitCursor, emoji.offset);
-    detailEntities.push({
-      type: "custom_emoji",
-      offset: replyCursor,
-      length: emoji.length,
-      custom_emoji_id: emoji.customEmojiId,
-    });
-    replyCursor += emoji.length;
-    unitCursor = emoji.offset + emoji.length;
-  }
-
-  return detailEntities;
-}
-
-function utf16SliceLength(units, start, end) {
-  let total = 0;
-  const last = Math.min(end, units.length);
-  for (let index = Math.max(0, start); index < last; index += 1) {
-    total += units[index].length;
-  }
-  return total;
-}
-
-function hasTextOutsideCustomEmoji(text, entities) {
-  const ranges = [];
-  for (const entity of entities) {
-    if (entity?.type !== "custom_emoji") {
-      continue;
-    }
-    ranges.push([Number(entity.offset), Number(entity.offset) + Number(entity.length)]);
-  }
-  ranges.sort((left, right) => left[0] - right[0]);
-
-  const units = utf16Units(text);
-  let cursor = 0;
-  for (const [start, end] of ranges) {
-    if (start > cursor && units.slice(cursor, start).join("").trim()) {
-      return true;
-    }
-    cursor = Math.max(cursor, end);
-  }
-  return units.slice(cursor).join("").trim().length > 0;
-}
-
-function utf16Units(value) {
-  const units = [];
-  for (const char of String(value)) {
-    const code = char.codePointAt(0);
-    if (code > 0xffff) {
-      units.push(String.fromCharCode(0xd800 + ((code - 0x10000) >> 10)), String.fromCharCode(0xdc00 + (code & 0x3ff)));
-    } else {
-      units.push(char);
-    }
-  }
-  return units;
 }
 
 function utf16Length(value) {
