@@ -6,6 +6,10 @@ import { buildEmojiDetailEntities, buildEmojiDetailMessage, buildEmojiKeyboard, 
 const DEFAULT_WEBHOOK_PATH = "/telegram";
 const DEFAULT_PRIVATE_CHAT_ONLY = true;
 const DEFAULT_DAILY_REQUEST_LIMIT = 0;
+const MAX_EMOJI_REPLIES = 20;
+const TELEGRAM_CHAT_INTERVAL_MS = 1100;
+const MAX_RETRY_AFTER_SECONDS = 30;
+const MAX_FLOOD_RETRIES = 3;
 const DAILY_QUOTA_OBJECT_NAME = "daily-request-limit";
 const VIETNAM_TIME_ZONE = "Asia/Ho_Chi_Minh";
 const START_TEXT =
@@ -44,7 +48,7 @@ const HELP_TEXT =
   "HTML with <tg-emoji> becomes a premium emoji message.\n" +
   "Example: /decode <tg-emoji emoji-id=\"123\">😀</tg-emoji>\n\n" +
   "Custom emoji\n" +
-  "Send one custom emoji, or a message that contains several. I reply to each emoji in order with its own buttons for Info, the sticker link, Copy ID, HTML, and MarkdownV2.\n\n" +
+  "Send one custom emoji, or a message that contains several. I reply to each emoji in order with its own buttons for Info, the sticker link, Copy ID, HTML, and MarkdownV2. I answer up to 20 emoji from one message.\n\n" +
   "Questions: ask @manhjisme.";
 
 const BOT_COMMANDS = [
@@ -201,7 +205,8 @@ async function handleUpdate(update, env) {
 
   if (customEmoji.length) {
     const emojiItems = await attachEmojiSets(dedupeEmojiItems(customEmoji), env);
-    return buildEmojiSequenceAction(message, emojiItems, env);
+    const limitedItems = emojiItems.slice(0, MAX_EMOJI_REPLIES);
+    return buildEmojiSequenceAction(message, limitedItems, env, emojiItems.length - limitedItems.length);
   }
 
   return buildReplyAction(message, text, env, { parseMode: "HTML", preserveTags: true });
@@ -339,7 +344,7 @@ function jsonResponse(payload, status = 200) {
   });
 }
 
-function buildEmojiSequenceAction(message, items, env) {
+function buildEmojiSequenceAction(message, items, env, skippedCount = 0) {
   const replies = items.map((item) => ({
     text: buildEmojiDetailMessage([item]),
     options: {
@@ -349,6 +354,12 @@ function buildEmojiSequenceAction(message, items, env) {
       }),
     },
   }));
+  if (skippedCount > 0) {
+    replies.push({
+      text: `I stopped after ${MAX_EMOJI_REPLIES} emoji so Telegram is not flooded. Send the remaining emoji in another message.`,
+      options: {},
+    });
+  }
   const [firstReply, ...remainingReplies] = replies;
   if (!remainingReplies.length) {
     return buildReplyAction(message, firstReply.text, env, firstReply.options);
@@ -362,6 +373,7 @@ function buildEmojiSequenceAction(message, items, env) {
 
 async function sendEmojiReplies(message, replies, env) {
   for (const reply of replies) {
+    await waitForTelegramSend(message.chat.id);
     await sendSingleTextReply(buildSendMessagePayload(message, reply.text, reply.options), env);
   }
 }
@@ -388,6 +400,7 @@ function buildReplyAction(message, text, env, options = {}) {
 
 async function sendRemainingReplies(message, chunks, env, options = {}) {
   for (const chunk of chunks) {
+    await waitForTelegramSend(message.chat.id);
     await sendSingleTextReply(buildSendMessagePayload(message, chunk, options), env);
   }
 }
@@ -418,7 +431,7 @@ function buildSendMessagePayload(message, text, options = {}) {
   return payload;
 }
 
-async function sendSingleTextReply(payload, env) {
+async function sendSingleTextReply(payload, env, attempt = 0) {
   const response = await fetch(telegramApiUrl(env, "sendMessage"), {
     method: "POST",
     headers: JSON_HEADERS,
@@ -430,6 +443,12 @@ async function sendSingleTextReply(payload, env) {
   }
 
   const details = await response.text();
+  const retryAfter = retryAfterSeconds(response, details);
+  if (retryAfter > 0 && attempt < MAX_FLOOD_RETRIES) {
+    await delay(retryAfter * 1000);
+    return sendSingleTextReply(payload, env, attempt + 1);
+  }
+
   if (isTelegramTextLimitError(response.status, details) && payload.text.length > 1) {
     const splitOptions = payload.parse_mode === "HTML" ? { preserveTags: true } : {};
     for (const chunk of splitReply(
@@ -437,12 +456,60 @@ async function sendSingleTextReply(payload, env) {
       Math.max(1, Math.floor(payload.text.length / 2)),
       splitOptions,
     )) {
+      await waitForTelegramSend(payload.chat_id);
       await sendSingleTextReply({ ...payload, text: chunk }, env);
     }
     return;
   }
 
   throw new Error(`Telegram sendMessage failed with status=${response.status}: ${details}`);
+}
+
+const nextTelegramSendAt = new Map();
+
+async function waitForTelegramSend(chatId) {
+  const chatKey = String(chatId);
+  const now = Date.now();
+  const chatReadyAt = nextTelegramSendAt.get(chatKey) || 0;
+  const globalReadyAt = nextTelegramSendAt.get("*") || 0;
+  const readyAt = Math.max(chatReadyAt, globalReadyAt, now);
+  nextTelegramSendAt.set(chatKey, readyAt + TELEGRAM_CHAT_INTERVAL_MS);
+  nextTelegramSendAt.set("*", readyAt + Math.ceil(1000 / 25));
+  pruneTelegramSendTimes(now);
+  if (readyAt > now) {
+    await delay(readyAt - now);
+  }
+}
+
+function pruneTelegramSendTimes(now) {
+  if (nextTelegramSendAt.size <= 1000) {
+    return;
+  }
+  for (const [key, readyAt] of nextTelegramSendAt) {
+    if (readyAt <= now) {
+      nextTelegramSendAt.delete(key);
+    }
+  }
+}
+
+function retryAfterSeconds(response, details) {
+  const header = Number(response.headers.get("retry-after"));
+  let seconds = Number.isFinite(header) ? header : 0;
+  if (!seconds) {
+    try {
+      seconds = Number(JSON.parse(details)?.parameters?.retry_after) || 0;
+    } catch {
+      seconds = 0;
+    }
+  }
+  if (!Number.isFinite(seconds) || seconds <= 0) {
+    return 0;
+  }
+  return Math.min(Math.ceil(seconds), MAX_RETRY_AFTER_SECONDS);
+}
+
+function delay(milliseconds) {
+  return new Promise((resolve) => setTimeout(resolve, milliseconds));
 }
 
 function telegramApiUrl(env, method) {

@@ -526,6 +526,74 @@ test("a message with several custom emoji returns one reply per emoji", async ()
   }
 });
 
+test("flooded emoji replies wait for Telegram and then retry", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalSetTimeout = globalThis.setTimeout;
+  const delays = [];
+  let sendAttempts = 0;
+  globalThis.setTimeout = (callback, milliseconds, ...args) => {
+    delays.push(milliseconds);
+    return originalSetTimeout(callback, 0, ...args);
+  };
+  globalThis.fetch = async (url) => {
+    if (!String(url).includes("/sendMessage")) {
+      return new Response(JSON.stringify({ ok: true, result: true }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+
+    sendAttempts += 1;
+    if (sendAttempts === 1) {
+      return new Response(
+        JSON.stringify({
+          ok: false,
+          error_code: 429,
+          description: "Too Many Requests: retry after 2",
+          parameters: { retry_after: 2 },
+        }),
+        {
+          status: 429,
+          headers: { "content-type": "application/json", "retry-after": "2" },
+        },
+      );
+    }
+
+    return new Response(JSON.stringify({ ok: true, result: { message_id: 2 } }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+
+  try {
+    const pending = [];
+    const response = await worker.fetch(
+      telegramRequest({
+        text: "😀😎",
+        entities: [
+          { type: "custom_emoji", offset: 0, length: 2, custom_emoji_id: "111" },
+          { type: "custom_emoji", offset: 2, length: 2, custom_emoji_id: "222" },
+        ],
+      }),
+      workerEnv,
+      {
+        waitUntil(promise) {
+          pending.push(promise);
+        },
+      },
+    );
+
+    await Promise.all(pending);
+    assert.equal(response.status, 200);
+    assert.equal(sendAttempts, 2);
+    assert.ok(delays.includes(2000));
+    assert.ok(delays.some((milliseconds) => milliseconds >= 1000 && milliseconds < 2000));
+  } finally {
+    globalThis.fetch = originalFetch;
+    globalThis.setTimeout = originalSetTimeout;
+  }
+});
+
 test("repeated custom emoji are listed once", async () => {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async () =>
@@ -554,6 +622,54 @@ test("repeated custom emoji are listed once", async () => {
     );
   } finally {
     globalThis.fetch = originalFetch;
+  }
+});
+
+test("a message with more than 20 custom emoji is capped", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalSetTimeout = globalThis.setTimeout;
+  const sentTexts = [];
+  const pending = [];
+  globalThis.setTimeout = (callback, milliseconds, ...args) => originalSetTimeout(callback, 0, ...args);
+  globalThis.fetch = async (url, options = {}) => {
+    const payload = JSON.parse(String(options.body ?? "{}"));
+    if (String(url).includes("/sendMessage")) {
+      sentTexts.push(payload.text);
+    }
+    return new Response(JSON.stringify({ ok: true, result: payload.custom_emoji_ids ? [] : true }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+
+  try {
+    const entities = Array.from({ length: 21 }, (_, index) => ({
+      type: "custom_emoji",
+      offset: index * 2,
+      length: 2,
+      custom_emoji_id: String(1000 + index),
+    }));
+    const response = await worker.fetch(
+      telegramRequest({
+        text: "😀".repeat(21),
+        entities,
+      }),
+      workerEnv,
+      {
+        waitUntil(promise) {
+          pending.push(promise);
+        },
+      },
+    );
+
+    await Promise.all(pending);
+    const firstPayload = await response.json();
+    const replies = [firstPayload.text, ...sentTexts];
+    assert.equal(replies.filter((text) => text === "😀").length, 20);
+    assert.match(replies.at(-1), /stopped after 20 emoji/);
+  } finally {
+    globalThis.fetch = originalFetch;
+    globalThis.setTimeout = originalSetTimeout;
   }
 });
 

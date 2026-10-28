@@ -17,6 +17,7 @@ This project no longer runs as a long-lived Telethon client and no longer depend
 - Sends a normal message instead of quoting the user's message.
 - Filters to private chats by default.
 - Supports an optional daily reply cap backed by Durable Object storage.
+- Spaces outgoing messages and retries Telegram flood-control responses.
 - Replies when a message contains custom/premium emoji or `<tg-emoji>` HTML.
 - Supports `/start`, `/encode`, `/decode`, and `/help`. `/text` and `/decrypt` still work as aliases. `/start` and `/help` also show Encode and Decode on a reply keyboard.
 - Points support questions to `@manhjisme`.
@@ -169,6 +170,16 @@ DAILY_REQUEST_LIMIT=2
 
 Then send three qualifying private messages. The first two should get replies and the third should be ignored.
 
+## Telegram rate limits
+
+The daily cap limits how many user requests the bot accepts. These separate limits keep the bot inside Telegram's message flood limits:
+
+- One user message can produce replies for at most 20 unique custom emoji. Extra emoji are skipped, and the bot sends a short notice asking the user to send them in another message.
+- The first reply uses the webhook response. Every later reply in the same chat waits about 1.1 seconds.
+- All chats together are also paced at about 25 messages per second, below Telegram's roughly 30 messages per second across different chats.
+- If Telegram returns HTTP 429, the bot waits for the requested `retry_after` time, up to 30 seconds, and retries that message up to 3 times.
+- Messages longer than Telegram's 4,096-character limit are still split into smaller messages.
+
 ## Behavior
 
 - `/start` shows a short introduction, an Encode and Decode keyboard, and points users to `@manhjisme`.
@@ -182,7 +193,7 @@ Then send three qualifying private messages. The first two should get replies an
 - The counter is stored in Durable Object storage and is reset automatically when the Vietnam date changes.
 - Normal deploys keep the stored counter; the count is not reset just because new code is deployed.
 - Messages without custom emoji and without `<tg-emoji>` HTML are ignored.
-- A message that contains one or more custom/premium emoji gets one reply per emoji, in the order they appear. Each reply contains only that emoji and its own buttons. The id, HTML, and MarkdownV2 are available from the buttons.
+- A message that contains one or more custom/premium emoji gets one reply per emoji, in the order they appear. Each reply contains only that emoji and its own buttons. The id, HTML, and MarkdownV2 are available from the buttons. See [Telegram rate limits](#telegram-rate-limits) for the 20-emoji cap and send pacing.
 - Info opens a mini app at `/emoji` with syntax-highlighted sticker JSON from `getCustomEmojiStickers`. It includes Copy JSON and tap-to-copy values. The Info button uses the primary style.
 - URL is on the same row and opens `https://t.me/addemoji/<set_name>` for the sticker set. Copy ID, HTML, and MDv2 copy those values and use the success style.
 - The same custom emoji is listed once. Use `/encode` when you want the whole message, including surrounding text, converted to Telegram HTML.
