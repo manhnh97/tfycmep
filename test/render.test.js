@@ -66,14 +66,11 @@ test("buildEmojiDetailMessage and keyboard describe one custom emoji", () => {
   const items = buildEmojiInfo(text, entities);
 
   assert.equal(items.length, 1);
-  assert.equal(
-    buildEmojiDetailMessage(items),
-    'Emoji\n🏦\nID: 5332455502917949981\nHTML: <tg-emoji emoji-id="5332455502917949981">🏦</tg-emoji>\nMDv2: ![🏦](tg://emoji?id=5332455502917949981)',
-  );
+  assert.equal(buildEmojiDetailMessage(items), "🏦");
   assert.deepEqual(buildEmojiDetailEntities(items), [
     {
       type: "custom_emoji",
-      offset: 6,
+      offset: 0,
       length: 2,
       custom_emoji_id: "5332455502917949981",
     },
@@ -112,8 +109,7 @@ test("buildEmojiDetailMessage lists every custom emoji", () => {
   ]);
   const message = buildEmojiDetailMessage(items);
 
-  assert.match(message, /Emoji 1\n😀\nID: 111/);
-  assert.match(message, /Emoji 2\n😎\nID: 222/);
+  assert.equal(message, "😀😎");
   assert.deepEqual(
     buildEmojiDetailEntities(items).map((entity) => entity.custom_emoji_id),
     ["111", "222"],

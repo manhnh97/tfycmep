@@ -182,7 +182,7 @@ Then send three qualifying private messages. The first two should get replies an
 - The counter is stored in Durable Object storage and is reset automatically when the Vietnam date changes.
 - Normal deploys keep the stored counter; the count is not reset just because new code is deployed.
 - Messages without custom emoji and without `<tg-emoji>` HTML are ignored.
-- A message that contains one or more custom/premium emoji gets one reply per emoji, in the order they appear. Each reply shows that emoji, its id, HTML, and MarkdownV2, plus its own buttons.
+- A message that contains one or more custom/premium emoji gets one reply per emoji, in the order they appear. Each reply contains only that emoji and its own buttons. The id, HTML, and MarkdownV2 are available from the buttons.
 - Info opens a mini app at `/emoji` with syntax-highlighted sticker JSON from `getCustomEmojiStickers`. It includes Copy JSON and tap-to-copy values. The Info button uses the primary style.
 - URL is on the same row and opens `https://t.me/addemoji/<set_name>` for the sticker set. Copy ID, HTML, and MDv2 copy those values and use the success style.
 - The same custom emoji is listed once. Use `/encode` when you want the whole message, including surrounding text, converted to Telegram HTML.

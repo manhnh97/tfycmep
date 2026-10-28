@@ -120,7 +120,7 @@ test("case 1 sends emoji details when the message is only custom emoji", async (
     assert.equal(response.status, 200);
     const payload = await response.json();
     assert.equal(payload.method, "sendMessage");
-    assert.equal(payload.text, 'Emoji\n😀\nID: 1234567890\nHTML: <tg-emoji emoji-id="1234567890">😀</tg-emoji>\nMDv2: ![😀](tg://emoji?id=1234567890)');
+    assert.equal(payload.text, "😀");
     assert.equal(payload.parse_mode, undefined);
     assert.deepEqual(
       payload.reply_markup.inline_keyboard.map((row) => row.map((button) => button.text)),
@@ -138,7 +138,7 @@ test("case 1 sends emoji details when the message is only custom emoji", async (
     assert.deepEqual(payload.entities, [
       {
         type: "custom_emoji",
-        offset: 6,
+        offset: 0,
         length: 2,
         custom_emoji_id: "1234567890",
       },
@@ -505,10 +505,7 @@ test("a message with several custom emoji returns one reply per emoji", async ()
     const replies = [firstPayload, ...sentMessages];
     assert.deepEqual(
       replies.map((payload) => payload.text),
-      [
-        'Emoji\n😀\nID: 111\nHTML: <tg-emoji emoji-id="111">😀</tg-emoji>\nMDv2: ![😀](tg://emoji?id=111)',
-        'Emoji\n😎\nID: 222\nHTML: <tg-emoji emoji-id="222">😎</tg-emoji>\nMDv2: ![😎](tg://emoji?id=222)',
-      ],
+      ["😀", "😎"],
     );
     assert.deepEqual(
       replies.map((payload) => payload.entities.map((entity) => entity.custom_emoji_id)),
@@ -550,7 +547,7 @@ test("repeated custom emoji are listed once", async () => {
     );
 
     const payload = await response.json();
-    assert.equal((payload.text.match(/^Emoji$/gm) || []).length, 1);
+    assert.equal(payload.text, "😀");
     assert.deepEqual(
       payload.reply_markup.inline_keyboard.map((row) => row[0].text),
       ["Info", "Copy ID", "HTML"],
@@ -585,7 +582,7 @@ test("custom emoji mixed with pasted tg-emoji HTML still lists the custom emoji"
     );
 
     const payload = await response.json();
-    assert.match(payload.text, /ID: 1234567890/);
+    assert.equal(payload.text, "😀");
     assert.equal(payload.parse_mode, undefined);
   } finally {
     globalThis.fetch = originalFetch;
