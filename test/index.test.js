@@ -430,21 +430,39 @@ test("emoji mini app returns sticker JSON and a copy button", async () => {
   }
 });
 
-test("a message with several custom emoji returns information for each one", async () => {
+test("a message with several custom emoji returns one reply per emoji", async () => {
   const originalFetch = globalThis.fetch;
   const requestedIds = [];
-  globalThis.fetch = async (_url, options = {}) => {
-    requestedIds.push(...JSON.parse(String(options.body ?? "{}")).custom_emoji_ids);
-    return new Response(
-      JSON.stringify({
-        ok: true,
-        result: [
-          { custom_emoji_id: "111", set_name: "SetA" },
-          { custom_emoji_id: "222", set_name: "SetB" },
-        ],
-      }),
-      { status: 200, headers: { "content-type": "application/json" } },
-    );
+  const sentMessages = [];
+  const pending = [];
+  globalThis.fetch = async (url, options = {}) => {
+    const payload = JSON.parse(String(options.body ?? "{}"));
+    if (String(url).includes("/getCustomEmojiStickers")) {
+      requestedIds.push(...payload.custom_emoji_ids);
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          result: [
+            { custom_emoji_id: "111", set_name: "SetA" },
+            { custom_emoji_id: "222", set_name: "SetB" },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+
+    if (String(url).includes("/setMyCommands")) {
+      return new Response(JSON.stringify({ ok: true, result: true }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+
+    sentMessages.push(payload);
+    return new Response(JSON.stringify({ ok: true, result: { message_id: sentMessages.length } }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
   };
 
   try {
@@ -457,30 +475,37 @@ test("a message with several custom emoji returns information for each one", asy
         ],
       }),
       workerEnv,
+      {
+        waitUntil(promise) {
+          pending.push(promise);
+        },
+      },
     );
 
+    await Promise.all(pending);
     assert.equal(response.status, 200);
-    const payload = await response.json();
-    assert.equal(payload.method, "sendMessage");
-    assert.match(payload.text, /Emoji 1\n😀\nID: 111/);
-    assert.match(payload.text, /Emoji 2\n😎\nID: 222/);
+    const firstPayload = await response.json();
+    const replies = [firstPayload, ...sentMessages];
     assert.deepEqual(
-      payload.entities.map((entity) => entity.custom_emoji_id),
-      ["111", "222"],
-    );
-    assert.deepEqual(
-      payload.reply_markup.inline_keyboard.map((row) => row.map((button) => button.text)),
+      replies.map((payload) => payload.text),
       [
-        ["Info 1", "URL 1"],
-        ["Copy ID 1"],
-        ["HTML 1", "MDv2 1"],
-        ["Info 2", "URL 2"],
-        ["Copy ID 2"],
-        ["HTML 2", "MDv2 2"],
+        'Emoji\n😀\nID: 111\nHTML: <tg-emoji emoji-id="111">😀</tg-emoji>\nMDv2: ![😀](tg://emoji?id=111)',
+        'Emoji\n😎\nID: 222\nHTML: <tg-emoji emoji-id="222">😎</tg-emoji>\nMDv2: ![😎](tg://emoji?id=222)',
       ],
     );
-    assert.equal(payload.reply_markup.inline_keyboard[0][1].url, "https://t.me/addemoji/SetA");
-    assert.equal(payload.reply_markup.inline_keyboard[3][1].url, "https://t.me/addemoji/SetB");
+    assert.deepEqual(
+      replies.map((payload) => payload.entities.map((entity) => entity.custom_emoji_id)),
+      [["111"], ["222"]],
+    );
+    assert.deepEqual(
+      replies.map((payload) => payload.reply_markup.inline_keyboard.map((row) => row.map((button) => button.text))),
+      [
+        [["Info", "URL"], ["Copy ID"], ["HTML", "MDv2"]],
+        [["Info", "URL"], ["Copy ID"], ["HTML", "MDv2"]],
+      ],
+    );
+    assert.equal(replies[0].reply_markup.inline_keyboard[0][1].url, "https://t.me/addemoji/SetA");
+    assert.equal(replies[1].reply_markup.inline_keyboard[0][1].url, "https://t.me/addemoji/SetB");
     assert.deepEqual(requestedIds, ["111", "222"]);
   } finally {
     globalThis.fetch = originalFetch;

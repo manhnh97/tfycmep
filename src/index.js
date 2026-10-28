@@ -44,7 +44,7 @@ const HELP_TEXT =
   "HTML with <tg-emoji> becomes a premium emoji message.\n" +
   "Example: /decode <tg-emoji emoji-id=\"123\">😀</tg-emoji>\n\n" +
   "Custom emoji\n" +
-  "Send one custom emoji, or a message that contains several. I reply with each emoji and buttons for Info, the sticker link, Copy ID, HTML, and MarkdownV2.\n\n" +
+  "Send one custom emoji, or a message that contains several. I reply to each emoji in order with its own buttons for Info, the sticker link, Copy ID, HTML, and MarkdownV2.\n\n" +
   "Questions: ask @manhjisme.";
 
 const BOT_COMMANDS = [
@@ -192,12 +192,7 @@ async function handleUpdate(update, env) {
 
   if (customEmoji.length) {
     const emojiItems = await attachEmojiSets(dedupeEmojiItems(customEmoji), env);
-    return buildReplyAction(message, buildEmojiDetailMessage(emojiItems), env, {
-      entities: buildEmojiDetailEntities(emojiItems),
-      replyMarkup: buildEmojiKeyboard(emojiItems, {
-        rawJsonUrl: (item) => emojiRawJsonUrl(env, item.customEmojiId),
-      }),
-    });
+    return buildEmojiSequenceAction(message, emojiItems, env);
   }
 
   return buildReplyAction(message, text, env, { parseMode: "HTML", preserveTags: true });
@@ -333,6 +328,33 @@ function jsonResponse(payload, status = 200) {
       "cache-control": "no-store",
     },
   });
+}
+
+function buildEmojiSequenceAction(message, items, env) {
+  const replies = items.map((item) => ({
+    text: buildEmojiDetailMessage([item]),
+    options: {
+      entities: buildEmojiDetailEntities([item]),
+      replyMarkup: buildEmojiKeyboard([item], {
+        rawJsonUrl: (emoji) => emojiRawJsonUrl(env, emoji.customEmojiId),
+      }),
+    },
+  }));
+  const [firstReply, ...remainingReplies] = replies;
+  if (!remainingReplies.length) {
+    return buildReplyAction(message, firstReply.text, env, firstReply.options);
+  }
+
+  return {
+    ...buildReplyAction(message, firstReply.text, env, firstReply.options),
+    backgroundTask: sendEmojiReplies(message, remainingReplies, env),
+  };
+}
+
+async function sendEmojiReplies(message, replies, env) {
+  for (const reply of replies) {
+    await sendSingleTextReply(buildSendMessagePayload(message, reply.text, reply.options), env);
+  }
 }
 
 function buildReplyAction(message, text, env, options = {}) {
