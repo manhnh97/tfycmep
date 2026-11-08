@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 
 import { EMOJI_MINI_APP_HTML } from "./emoji-app.js";
-import { buildEmojiDetailEntities, buildEmojiDetailMessage, buildEmojiKeyboard, buildReply, dedupeEmojiItems, extractCustomEmoji, hasTgEmojiHtml, splitReply, stickerLink } from "./render.js";
+import { buildEmojiDetailEntities, buildEmojiDetailMessage, buildEmojiKeyboard, buildReply, dedupeEmojiItems, extractCustomEmoji, hasTelegramHtml, hasTgEmojiHtml, sellerHtml, splitReply, stickerLink } from "./render.js";
 
 const DEFAULT_WEBHOOK_PATH = "/telegram";
 const DEFAULT_PRIVATE_CHAT_ONLY = true;
@@ -13,9 +13,9 @@ const MAX_FLOOD_RETRIES = 3;
 const DAILY_QUOTA_OBJECT_NAME = "daily-request-limit";
 const VIETNAM_TIME_ZONE = "Asia/Ho_Chi_Minh";
 const START_TEXT =
-  "Hi. I turn custom emoji into copyable code, and code back into emoji.\n\n" +
-  "/encode — send emoji with text, get Telegram HTML.\n" +
-  "/decode — send <tg-emoji> HTML, get the emoji message.\n\n" +
+  "Hi. I turn a Telegram message into HTML you can paste into the shop, and HTML back into a message.\n\n" +
+  "/encode — send a formatted message, get <b>, <tg-emoji>, and the other shop tags.\n" +
+  "/decode — paste that HTML, including a message with no custom emoji, and see it rendered.\n\n" +
   "You can also send one or more custom emoji to get each emoji's id, HTML, and MarkdownV2.\n" +
   "Tap Encode or Decode below, or use the menu button.\n" +
   "Need help? Send /help or ask @manhjisme.";
@@ -42,19 +42,19 @@ const dateKeyFormatter = new Intl.DateTimeFormat("en", {
 const HELP_TEXT =
   "Tap Encode or Decode below:\n\n" +
   "/encode\n" +
-  "Emoji and text become Telegram HTML.\n" +
-  "Example: /encode Hello, then add your custom emoji.\n\n" +
+  "A formatted Telegram message becomes HTML for the shop: <b>, <i>, <u>, <s>, <code>, <tg-emoji>.\n" +
+  "Example: /encode Hello, then add bold text or a custom emoji.\n\n" +
   "/decode\n" +
-  "HTML with <tg-emoji> becomes a premium emoji message.\n" +
-  "Example: /decode <tg-emoji emoji-id=\"123\">😀</tg-emoji>\n\n" +
+  "Shop HTML is rendered as the buyer will see it. A <tg-emoji> tag is optional.\n" +
+  "Example: /decode <b>Welcome</b>\n\n" +
   "Custom emoji\n" +
   "Send one custom emoji, or a message that contains several. I reply to each emoji in order with its own buttons for Info, the sticker link, Copy ID, HTML, and MarkdownV2. I answer up to 20 emoji from one message.\n\n" +
   "Questions: ask @manhjisme.";
 
 const BOT_COMMANDS = [
   { command: "start", description: "See what this bot can do" },
-  { command: "encode", description: "Turn emoji and text into HTML" },
-  { command: "decode", description: "Turn HTML back into emoji" },
+  { command: "encode", description: "Turn a message into shop HTML" },
+  { command: "decode", description: "Render shop HTML as a message" },
   { command: "help", description: "Show simple usage examples" },
 ];
 const COMMAND_KEYBOARD = {
@@ -174,24 +174,25 @@ async function handleUpdate(update, env) {
       : parseCommand(text, entities);
     const selectedCommand = menuCommand || commandName;
     if (selectedCommand === "decode" || selectedCommand === "decrypt") {
-      if (!hasTgEmojiHtml(command.rest)) {
+      const html = sellerHtml(command.rest).trim();
+      if (!hasTelegramHtml(html)) {
         return buildReplyAction(
           message,
-          "Send /decode, then paste HTML that contains <tg-emoji> tags.\n\nExample:\n/decode <tg-emoji emoji-id=\"123\">😀</tg-emoji>",
+          "Paste the shop HTML after /decode. Custom emoji is optional.\n\nExample:\n/decode <b>Welcome</b>\n/decode <tg-emoji emoji-id=\"123\">😀</tg-emoji>",
           env,
         );
       }
-      return buildReplyAction(message, command.rest, env, { parseMode: "HTML", preserveTags: true });
+      return buildReplyAction(message, html, env, { parseMode: "HTML", preserveTags: true });
     }
 
-    if (!command.rest || extractCustomEmoji(command.rest, command.entities).length === 0) {
+    if (!command.rest.trim()) {
       return buildReplyAction(
         message,
-        "Send /encode, then add your custom emoji and the text around it.\n\nExample:\n/encode Hello, then add a custom emoji",
+        "Send /encode with the formatted message. Bold, italic, links, and custom emoji all become shop HTML.\n\nExample:\n/encode Hello, then add bold text or a custom emoji",
         env,
       );
     }
-    return buildReplyAction(message, buildReply(command.rest, command.entities), env);
+    return buildReplyAction(message, sellerHtml(buildReply(command.rest, command.entities)), env);
   }
 
   const customEmoji = extractCustomEmoji(text, entities);

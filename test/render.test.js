@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { buildEmojiDetailEntities, buildEmojiDetailMessage, buildEmojiInfo, buildEmojiKeyboard, buildReply, extractCustomEmoji, hasTgEmojiHtml, splitReply } from "../src/render.js";
+import { buildEmojiDetailEntities, buildEmojiDetailMessage, buildEmojiInfo, buildEmojiKeyboard, buildReply, extractCustomEmoji, hasTelegramHtml, hasTgEmojiHtml, sellerHtml, splitReply } from "../src/render.js";
 
 test("buildReply wraps custom emoji", () => {
   const text = "Hi 😀";
@@ -24,7 +24,25 @@ test("buildReply handles nested entities", () => {
     { type: "italic", offset: 1, length: 2 },
   ];
 
-  assert.equal(buildReply(text, entities), "<strong>a<em>bc</em>d</strong>");
+  assert.equal(buildReply(text, entities), "<b>a<i>bc</i>d</b>");
+});
+
+test("hasTelegramHtml accepts shop tags and ignores plain text", () => {
+  assert.equal(hasTelegramHtml("<b>Welcome</b>"), true);
+  assert.equal(hasTelegramHtml('<a href="https://example.com">shop</a>'), true);
+  assert.equal(hasTelegramHtml("hello"), false);
+  assert.equal(hasTelegramHtml("2 < 3"), false);
+});
+
+test("sellerHtml maps long Telegram tags onto the shop tags", () => {
+  assert.equal(
+    sellerHtml("<strong>Hi</strong> <em>there</em> <del>old</del> <ins>new</ins>"),
+    "<b>Hi</b> <i>there</i> <s>old</s> <u>new</u>",
+  );
+  assert.equal(
+    sellerHtml('<tg-emoji emoji-id="123">😀</tg-emoji>'),
+    '<tg-emoji emoji-id="123">😀</tg-emoji>',
+  );
 });
 
 test("hasTgEmojiHtml detects premium emoji markup", () => {

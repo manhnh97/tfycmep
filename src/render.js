@@ -1,3 +1,27 @@
+const SELLER_TAG = {
+  strong: "b",
+  em: "i",
+  ins: "u",
+  strike: "s",
+  del: "s",
+};
+
+/** True when the text already contains a tag the shop composer accepts. */
+export function hasTelegramHtml(text) {
+  return /<\/?(?:b|strong|i|em|u|ins|s|strike|del|tg-spoiler|a|tg-emoji|tg-time|code|pre|blockquote)\b/i.test(
+    String(text || ""),
+  );
+}
+
+/** Map Telegram's long tags onto the short tags the seller dashboard inserts. */
+export function sellerHtml(html) {
+  return String(html || "").replace(/<\/?([a-z]+)(\s[^>]*)?>/gi, (tag, name, attrs = "") => {
+    const lower = name.toLowerCase();
+    const mapped = SELLER_TAG[lower] || lower;
+    return tag.startsWith("</") ? `</${mapped}>` : `<${mapped}${attrs}>`;
+  });
+}
+
 const ESCAPE_MAP = {
   "&": "&amp;",
   "<": "&lt;",
@@ -324,16 +348,16 @@ function delimiterFor(entity, text) {
   const entityType = entity?.type;
 
   if (entityType === "bold") {
-    return ["<strong>", "</strong>"];
+    return ["<b>", "</b>"];
   }
   if (entityType === "italic") {
-    return ["<em>", "</em>"];
+    return ["<i>", "</i>"];
   }
   if (entityType === "underline") {
     return ["<u>", "</u>"];
   }
   if (entityType === "strikethrough") {
-    return ["<del>", "</del>"];
+    return ["<s>", "</s>"];
   }
   if (entityType === "spoiler") {
     return ["<tg-spoiler>", "</tg-spoiler>"];

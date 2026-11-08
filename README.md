@@ -3,8 +3,8 @@
 Telegram webhook bot for Cloudflare Workers. It listens for Telegram Bot API updates and handles these conversions:
 
 1. A message that contains one or more custom/premium emoji gets one reply per emoji, in order, each with Info, URL, Copy ID, HTML, and MDv2.
-2. `/encode` converts a message that contains custom/premium emoji and other text into Telegram HTML (`<tg-emoji>`).
-3. `/decode` converts Telegram HTML that contains `<tg-emoji>` into a message with premium emoji. Pasting that HTML without a command does the same.
+2. `/encode` converts a formatted message — bold, italic, links, code, and custom emoji — into the short Telegram HTML tags the shop dashboard inserts (`<b>`, `<tg-emoji>`). A custom emoji is not required.
+3. `/decode` renders that HTML with `parse_mode=HTML`, including a message that has no `<tg-emoji>`. Pasting `<tg-emoji>` HTML without a command still renders it. `<strong>` and `<em>` are rewritten to `<b>` and `<i>` so the copy matches what the shop stores.
 
 ## What changed
 
@@ -185,8 +185,8 @@ The daily cap limits how many user requests the bot accepts. These separate limi
 - `/start` shows a short introduction, an Encode and Decode keyboard, and points users to `@manhjisme`.
 - `/help` shows usage instructions, the same keyboard, and points users to `@manhjisme`.
 - Tapping Encode or Decode works the same as sending `/encode` or `/decode` without extra text.
-- `/encode` converts custom/premium emoji together with the surrounding text into Telegram HTML. `/text` is an alias.
-- `/decode` sends the following `<tg-emoji>` HTML back with `parse_mode=HTML`, so Telegram renders premium emoji. Bold, italic, and blockquote tags in that HTML are kept. `/decrypt` is an alias.
+- `/encode` converts formatted text and custom emoji into shop HTML (`<b>`, `<i>`, `<u>`, `<s>`, `<tg-emoji>`). `/text` is an alias.
+- `/decode` sends the following HTML back with `parse_mode=HTML`, so the seller sees the message a buyer would see. A `<tg-emoji>` tag is optional. Long tags such as `<strong>` and `<em>` are rewritten to `<b>` and `<i>`. `/decrypt` is an alias.
 - Non-private chats are ignored when `PRIVATE_CHAT_ONLY=true`.
 - If `DAILY_REQUEST_LIMIT` is greater than `0`, the bot stops replying after it reaches that many replies in a Vietnam day (`Asia/Ho_Chi_Minh`).
 - The daily cap is applied to bot replies, not to incoming webhook deliveries.
@@ -196,8 +196,8 @@ The daily cap limits how many user requests the bot accepts. These separate limi
 - A message that contains one or more custom/premium emoji gets one reply per emoji, in the order they appear. Each reply contains only that emoji and its own buttons. The id, HTML, and MarkdownV2 are available from the buttons. See [Telegram rate limits](#telegram-rate-limits) for the 20-emoji cap and send pacing.
 - Info opens a mini app at `/emoji` with syntax-highlighted sticker JSON from `getCustomEmojiStickers`. It includes Copy JSON and tap-to-copy values. The Info button uses the primary style.
 - URL is on the same row and opens `https://t.me/addemoji/<set_name>` for the sticker set. Copy ID, HTML, and MDv2 copy those values and use the success style.
-- The same custom emoji is listed once. Use `/encode` when you want the whole message, including surrounding text, converted to Telegram HTML.
-- Messages that contain `<tg-emoji emoji-id="...">` HTML are sent back with `parse_mode=HTML`, so Telegram renders premium emoji. Use `/decode` when the HTML is attached to a command.
+- The same custom emoji is listed once. Use `/encode` when you want the whole message, including formatting and surrounding text, converted to shop HTML.
+- Messages that contain `<tg-emoji emoji-id="...">` HTML are sent back with `parse_mode=HTML`, so Telegram renders premium emoji. Use `/decode` for any shop HTML, with or without that tag.
 
 Supported entity conversions currently include:
 

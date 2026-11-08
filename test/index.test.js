@@ -185,7 +185,11 @@ test("/decode renders tg-emoji HTML as a premium emoji message", async () => {
   assert.equal(response.status, 200);
   const payload = await response.json();
   assert.equal(payload.method, "sendMessage");
-  assert.equal(payload.text, html);
+  assert.equal(
+    payload.text,
+    '<tg-emoji emoji-id="5231287565440549014">👅</tg-emoji> <b>Welcome đồng chí</b>\n' +
+      "<blockquote><b><i>Quick order - Instant delivery</i></b></blockquote>",
+  );
   assert.equal(payload.parse_mode, "HTML");
   assert.equal(payload.reply_markup, undefined);
 });
@@ -205,7 +209,37 @@ test("/decrypt is an alias for /decode", async () => {
   assert.equal(payload.parse_mode, "HTML");
 });
 
-test("/decode without tg-emoji HTML asks for markup", async () => {
+test("/decode renders shop HTML even without a custom emoji", async () => {
+  const html = "<b>Welcome</b>\n<blockquote>Quick order</blockquote>";
+  const response = await worker.fetch(
+    telegramRequest({
+      text: `/decode ${html}`,
+      entities: [{ type: "bot_command", offset: 0, length: 7 }],
+    }),
+    workerEnv,
+  );
+
+  assert.equal(response.status, 200);
+  const payload = await response.json();
+  assert.equal(payload.text, html);
+  assert.equal(payload.parse_mode, "HTML");
+});
+
+test("/decode maps long tags onto the tags the shop inserts", async () => {
+  const response = await worker.fetch(
+    telegramRequest({
+      text: "/decode <strong>Welcome</strong> <em>now</em>",
+      entities: [{ type: "bot_command", offset: 0, length: 7 }],
+    }),
+    workerEnv,
+  );
+
+  const payload = await response.json();
+  assert.equal(payload.text, "<b>Welcome</b> <i>now</i>");
+  assert.equal(payload.parse_mode, "HTML");
+});
+
+test("/decode without HTML asks for markup", async () => {
   const response = await worker.fetch(
     telegramRequest({
       text: "/decode hello",
@@ -215,7 +249,7 @@ test("/decode without tg-emoji HTML asks for markup", async () => {
 
   assert.equal(response.status, 200);
   const payload = await response.json();
-  assert.equal(payload.text, "Send /decode, then paste HTML that contains <tg-emoji> tags.\n\nExample:\n/decode <tg-emoji emoji-id=\"123\">😀</tg-emoji>");
+  assert.equal(payload.text, "Paste the shop HTML after /decode. Custom emoji is optional.\n\nExample:\n/decode <b>Welcome</b>\n/decode <tg-emoji emoji-id=\"123\">😀</tg-emoji>");
   assert.equal(payload.parse_mode, undefined);
 });
 
@@ -267,11 +301,11 @@ test("the first update registers encode and decode in the command menu", async (
     );
     assert.equal(
       menuCall.body.commands.find((command) => command.command === "encode").description,
-      "Turn emoji and text into HTML",
+      "Turn a message into shop HTML",
     );
     assert.equal(
       menuCall.body.commands.find((command) => command.command === "decode").description,
-      "Turn HTML back into emoji",
+      "Render shop HTML as a message",
     );
     assert.deepEqual(payload.reply_markup, {
       keyboard: [[{ text: "Encode" }, { text: "Decode" }]],
@@ -303,11 +337,28 @@ test("/start and /help explain encode and decode in plain language", async () =>
 test("Encode and Decode keyboard buttons show the command prompts", async () => {
   const encodeResponse = await worker.fetch(telegramRequest({ text: "Encode" }), workerEnv);
   const encodePayload = await encodeResponse.json();
-  assert.match(encodePayload.text, /Send \/encode/);
+  assert.match(encodePayload.text, /Send \/encode with the formatted message/);
 
   const decodeResponse = await worker.fetch(telegramRequest({ text: "Decode" }), workerEnv);
   const decodePayload = await decodeResponse.json();
-  assert.match(decodePayload.text, /Send \/decode/);
+  assert.match(decodePayload.text, /Paste the shop HTML after \/decode/);
+});
+
+test("/encode converts formatted text with no custom emoji", async () => {
+  const response = await worker.fetch(
+    telegramRequest({
+      text: "/encode Welcome",
+      entities: [
+        { type: "bot_command", offset: 0, length: 7 },
+        { type: "bold", offset: 8, length: 7 },
+      ],
+    }),
+    workerEnv,
+  );
+
+  const payload = await response.json();
+  assert.equal(payload.text, "<b>Welcome</b>");
+  assert.equal(payload.parse_mode, undefined);
 });
 
 test("/encode converts custom emoji and surrounding text to Telegram HTML", async () => {
