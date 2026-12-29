@@ -804,6 +804,63 @@ test("a message with more than 20 custom emoji is capped", async () => {
   }
 });
 
+test("a custom emoji whose HTML is longer than 256 characters is sent in full as plain text", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalSetTimeout = globalThis.setTimeout;
+  const sentMessages = [];
+  const pending = [];
+  const longId = "9".repeat(240);
+  globalThis.setTimeout = (callback, milliseconds, ...args) => originalSetTimeout(callback, 0, ...args);
+  globalThis.fetch = async (url, options = {}) => {
+    const payload = JSON.parse(String(options.body ?? "{}"));
+    if (String(url).includes("/sendMessage")) {
+      sentMessages.push(payload);
+    }
+    return new Response(JSON.stringify({ ok: true, result: payload.custom_emoji_ids ? [] : { message_id: 1 } }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+
+  try {
+    const response = await worker.fetch(
+      telegramRequest({
+        text: "��",
+        entities: [{ type: "custom_emoji", offset: 0, length: 2, custom_emoji_id: longId }],
+      }),
+      workerEnv,
+      {
+        waitUntil(promise) {
+          pending.push(promise);
+        },
+      },
+    );
+
+    await Promise.all(pending);
+    const first = await response.json();
+    const html = `<tg-emoji emoji-id="${longId}">��</tg-emoji>`;
+    const markdown = `![��](tg://emoji?id=${longId})`;
+    assert.ok(html.length > 256);
+    assert.ok(markdown.length > 256);
+    const buttons = first.reply_markup.inline_keyboard.flat();
+    assert.deepEqual(
+      buttons.map((button) => button.text),
+      ["Info", "Copy ID"],
+    );
+    assert.equal(buttons.find((button) => button.text === "Copy ID").copy_text.text, longId);
+    assert.ok(buttons.every((button) => !button.copy_text || button.copy_text.text.length <= 256));
+    assert.ok(!JSON.stringify(first.reply_markup).includes(html.slice(0, 80)));
+    const copies = sentMessages.filter((payload) => payload.parse_mode === undefined && payload.reply_markup === undefined);
+    assert.deepEqual(
+      copies.map((payload) => payload.text),
+      [html, markdown],
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    globalThis.setTimeout = originalSetTimeout;
+  }
+});
+
 test("custom emoji mixed with pasted tg-emoji HTML still lists the custom emoji", async () => {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async () =>

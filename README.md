@@ -190,7 +190,7 @@ The daily cap limits how many user requests the bot accepts. These separate limi
 - The first reply uses the webhook response. Every later reply in the same chat waits about 1.1 seconds.
 - All chats together are also paced at about 25 messages per second, below Telegram's roughly 30 messages per second across different chats.
 - If Telegram returns HTTP 429, the bot waits for the requested `retry_after` time, up to 30 seconds, and retries that message up to 3 times.
-- Messages longer than Telegram's 4,096-character limit are still split into smaller messages.
+- Messages longer than Telegram's 4,096-character limit are still split into smaller messages. HTML longer than Telegram's 256-character copy limit is sent as its own plain-text message instead of a truncated button.
 
 ## Behavior
 

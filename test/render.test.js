@@ -266,3 +266,44 @@ test("splitReply can avoid cutting HTML tags", () => {
     ),
   );
 });
+
+test("splitReply does not cut inside a tg-emoji longer than the limit", () => {
+  const emoji = `<tg-emoji emoji-id="${"9".repeat(40)}">${"e".repeat(80)}</tg-emoji>`;
+  assert.ok(emoji.length > 80);
+  const text = `${"a".repeat(30)} ${emoji} tail`;
+  const parts = splitReply(text, 80, { preserveTags: true });
+
+  assert.equal(parts.join(""), text);
+  assert.ok(parts.some((part) => part === emoji));
+  assert.ok(parts.filter((part) => part !== emoji).every((part) => part.length <= 80));
+  assert.ok(parts.every((part) => !part.includes("<tg-emoji") || part === emoji));
+});
+
+test("splitReply does not cut a long anchor tag in half", () => {
+  const href = `https://example.com/${"path/".repeat(12)}`;
+  const link = `<a href="${href}">shop</a>`;
+  assert.ok(link.length > 40);
+  const text = `${"word ".repeat(8)}${link} more`;
+  const parts = splitReply(text, 40, { preserveTags: true });
+
+  assert.equal(parts.join(""), text);
+  assert.ok(parts.every((part) => part.length <= 40 || part === link));
+  assert.ok(parts.some((part) => part.includes(link)));
+  assert.ok(
+    parts.every((part) => {
+      const open = (part.match(/<a\b/g) || []).length;
+      const close = (part.match(/<\/a>/g) || []).length;
+      return open === close && !/<a\b[^>]*$/.test(part) && !/^[^<]*>/.test(part.trim());
+    }),
+  );
+});
+
+test("splitReply sends one protected tag longer than 4096 as plain text", () => {
+  const emoji = `<tg-emoji emoji-id="1">${"e".repeat(4100)}</tg-emoji>`;
+  const parts = splitReply(`before ${emoji}`, 4096, { preserveTags: true });
+
+  assert.ok(parts.includes(emoji));
+  assert.ok(parts.every((part) => part.length <= 4096 || part === emoji));
+  assert.equal(parts.join(""), `before ${emoji}`);
+});
+
