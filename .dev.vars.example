@@ -2,3 +2,9 @@ BOT_TOKEN=123456:telegram_bot_token
 TELEGRAM_WEBHOOK_SECRET=replace-with-a-random-secret
 PRIVATE_CHAT_ONLY=true
 DAILY_REQUEST_LIMIT=10000
+# IANA time zone for the daily reply cap. Defaults to UTC when unset or invalid.
+# The current operator's Vietnam-day deploy should set Asia/Ho_Chi_Minh.
+QUOTA_TIME_ZONE=UTC
+# Optional. Telegram @username (5–32 chars) or a t.me / http(s) URL.
+# Leave unset on a public fork. Example: @manhjisme
+# SUPPORT_CONTACT=

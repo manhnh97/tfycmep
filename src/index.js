@@ -11,14 +11,16 @@ const TELEGRAM_CHAT_INTERVAL_MS = 1100;
 const MAX_RETRY_AFTER_SECONDS = 30;
 const MAX_FLOOD_RETRIES = 3;
 const DAILY_QUOTA_OBJECT_NAME = "daily-request-limit";
-const VIETNAM_TIME_ZONE = "Asia/Ho_Chi_Minh";
+const DEFAULT_QUOTA_TIME_ZONE = "UTC";
+const TELEGRAM_USERNAME_RE = /^@[A-Za-z][A-Za-z0-9_]{4,31}$/;
+const SUPPORT_URL_RE = /^https?:\/\/(?:t\.me|telegram\.me)\/[A-Za-z0-9_]{5,32}\/?$/i;
 const START_TEXT =
-  "Hi. I turn a Telegram message into HTML you can paste into the shop, and HTML back into a message.\n\n" +
-  "/encode — send a formatted message, get <b>, <tg-emoji>, and the other shop tags.\n" +
+  "Hi. I turn a Telegram message into HTML, and HTML back into a message.\n\n" +
+  "/encode — send a formatted message, get <b>, <tg-emoji>, and the other Telegram HTML tags.\n" +
   "/decode — paste that HTML, including a message with no custom emoji, and see it rendered.\n\n" +
   "You can also send one or more custom emoji to get each emoji's id, HTML, and MarkdownV2.\n" +
   "Tap Encode or Decode below, or use the menu button.\n" +
-  "Need help? Send /help or ask @manhjisme.";
+  "Need help? Send /help.";
 const JSON_HEADERS = { "content-type": "application/json; charset=utf-8" };
 const TEXT_HEADERS = { "content-type": "text/plain; charset=utf-8" };
 const HTML_HEADERS = {
@@ -32,29 +34,23 @@ const TRUE_VALUES = new Set(["1", "true", "yes", "on"]);
 const FALSE_VALUES = new Set(["0", "false", "no", "off"]);
 const TELEGRAM_LIMIT_RE =
   /text is limited to 1-4096 characters after entities parsing|message is too long/iu;
-const dateKeyFormatter = new Intl.DateTimeFormat("en", {
-  timeZone: VIETNAM_TIME_ZONE,
-  year: "numeric",
-  month: "2-digit",
-  day: "2-digit",
-});
+const dateKeyFormatters = new Map();
 
 const HELP_TEXT =
   "Tap Encode or Decode below:\n\n" +
   "/encode\n" +
-  "A formatted Telegram message becomes HTML for the shop: <b>, <i>, <u>, <s>, <code>, <tg-emoji>.\n" +
+  "A formatted Telegram message becomes Telegram HTML: <b>, <i>, <u>, <s>, <code>, <tg-emoji>.\n" +
   "Example: /encode Hello, then add bold text or a custom emoji.\n\n" +
   "/decode\n" +
-  "Shop HTML is rendered as the buyer will see it. A <tg-emoji> tag is optional.\n" +
+  "Telegram HTML is rendered as a message. A <tg-emoji> tag is optional.\n" +
   "Example: /decode <b>Welcome</b>\n\n" +
   "Custom emoji\n" +
-  "Send one custom emoji, or a message that contains several. I reply to each emoji in order with its own buttons for Info, the sticker link, Copy ID, HTML, and MarkdownV2. I answer up to 20 emoji from one message.\n\n" +
-  "Questions: ask @manhjisme.";
+  "Send one custom emoji, or a message that contains several. I reply to each emoji in order with its own buttons for Info, the sticker link, Copy ID, HTML, and MarkdownV2. I answer up to 20 emoji from one message.";
 
 const BOT_COMMANDS = [
   { command: "start", description: "See what this bot can do" },
-  { command: "encode", description: "Turn a message into shop HTML" },
-  { command: "decode", description: "Render shop HTML as a message" },
+  { command: "encode", description: "Turn a message into Telegram HTML" },
+  { command: "decode", description: "Render Telegram HTML as a message" },
   { command: "help", description: "Show simple usage examples" },
 ];
 const COMMAND_KEYBOARD = {
@@ -164,7 +160,7 @@ async function handleUpdate(update, env) {
       return null;
     }
     if (commandName === "start" || commandName === "help") {
-      return buildReplyAction(message, commandName === "start" ? START_TEXT : HELP_TEXT, env, {
+      return buildReplyAction(message, commandText(commandName, env), env, {
         replyMarkup: COMMAND_KEYBOARD,
       });
     }
@@ -178,7 +174,7 @@ async function handleUpdate(update, env) {
       if (!hasTelegramHtml(html)) {
         return buildReplyAction(
           message,
-          "Paste the shop HTML after /decode. Custom emoji is optional.\n\nExample:\n/decode <b>Welcome</b>\n/decode <tg-emoji emoji-id=\"123\">😀</tg-emoji>",
+          "Paste the Telegram HTML after /decode. Custom emoji is optional.\n\nExample:\n/decode <b>Welcome</b>\n/decode <tg-emoji emoji-id=\"123\">😀</tg-emoji>",
           env,
         );
       }
@@ -188,7 +184,7 @@ async function handleUpdate(update, env) {
     if (!command.rest.trim()) {
       return buildReplyAction(
         message,
-        "Send /encode with the formatted message. Bold, italic, links, and custom emoji all become shop HTML.\n\nExample:\n/encode Hello, then add bold text or a custom emoji",
+        "Send /encode with the formatted message. Bold, italic, links, and custom emoji all become Telegram HTML.\n\nExample:\n/encode Hello, then add bold text or a custom emoji",
         env,
       );
     }
@@ -680,13 +676,48 @@ async function canUseReplyQuota(env) {
     return true;
   }
 
-  const result = await env.DAILY_QUOTA_LIMITER.getByName(DAILY_QUOTA_OBJECT_NAME).claim(limit);
+  const timeZone = quotaTimeZone(env);
+  const result = await env.DAILY_QUOTA_LIMITER.getByName(DAILY_QUOTA_OBJECT_NAME).claim(limit, timeZone);
   if (!result.allowed) {
     console.warn(
-      `Daily request limit reached for ${result.dayKey} (${VIETNAM_TIME_ZONE}): ${result.count}/${result.limit}`,
+      `Daily request limit reached for ${result.dayKey} (${timeZone}): ${result.count}/${result.limit}`,
     );
   }
   return result.allowed;
+}
+
+function commandText(commandName, env) {
+  const base = commandName === "start" ? START_TEXT : HELP_TEXT;
+  const contact = supportContact(env);
+  if (!contact) {
+    return base;
+  }
+  const line = commandName === "start" ? `Need help? Send /help or ask ${contact}.` : `Questions: ask ${contact}.`;
+  if (commandName === "start") {
+    return base.replace("Need help? Send /help.", line);
+  }
+  return `${base}\n\n${line}`;
+}
+
+function supportContact(env) {
+  const value = String(env.SUPPORT_CONTACT ?? "").trim();
+  if (TELEGRAM_USERNAME_RE.test(value) || SUPPORT_URL_RE.test(value)) {
+    return value;
+  }
+  return "";
+}
+
+function quotaTimeZone(env) {
+  const value = String(env.QUOTA_TIME_ZONE || "").trim();
+  if (!value) {
+    return DEFAULT_QUOTA_TIME_ZONE;
+  }
+  try {
+    new Intl.DateTimeFormat("en", { timeZone: value });
+    return value;
+  } catch {
+    return DEFAULT_QUOTA_TIME_ZONE;
+  }
 }
 
 function parseBoolean(value, fallback) {
@@ -718,14 +749,16 @@ function parseNonNegativeInteger(value, fallback) {
 }
 
 function formatDateKeyInTimeZone(date, timeZone) {
-  const formatter = timeZone === VIETNAM_TIME_ZONE
-    ? dateKeyFormatter
-    : new Intl.DateTimeFormat("en", {
-        timeZone,
-        year: "numeric",
-        month: "2-digit",
-        day: "2-digit",
-      });
+  let formatter = dateKeyFormatters.get(timeZone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat("en", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    });
+    dateKeyFormatters.set(timeZone, formatter);
+  }
   const parts = formatter.formatToParts(date);
   let year = "";
   let month = "";
@@ -767,8 +800,8 @@ export class DailyQuotaLimiter extends DurableObject {
     this.ctx = ctx;
   }
 
-  async claim(limit) {
-    const todayKey = formatDateKeyInTimeZone(new Date(), VIETNAM_TIME_ZONE);
+  async claim(limit, timeZone = DEFAULT_QUOTA_TIME_ZONE) {
+    const todayKey = formatDateKeyInTimeZone(new Date(), timeZone || DEFAULT_QUOTA_TIME_ZONE);
     const stored = await this.ctx.storage.get(["dayKey", "count"]);
     const storedDayKey = String(stored.get("dayKey") || "");
     const current = storedDayKey === todayKey ? Number(stored.get("count") || 0) : 0;

@@ -7,6 +7,11 @@ compatibility_date = "2026-04-22"
 WEBHOOK_PATH = "/telegram"
 PRIVATE_CHAT_ONLY = "true"
 DAILY_REQUEST_LIMIT = "10000"
+# Daily reply cap resets at midnight in this IANA time zone. Default is UTC.
+# Set Asia/Ho_Chi_Minh here, or as a Cloudflare var, to keep a Vietnam day.
+# Leave SUPPORT_CONTACT unset in this file. Set it per deploy when you want
+# /start and /help to name a contact, for example @manhjisme.
+QUOTA_TIME_ZONE = "UTC"
 
 [[durable_objects.bindings]]
 name = "DAILY_QUOTA_LIMITER"

@@ -6,20 +6,28 @@ const SELLER_TAG = {
   del: "s",
 };
 
+// Official tags only: https://core.telegram.org/bots/api#html-style
+// Kept dependency-free so the Worker stays a small, long-lived renderer.
+const TELEGRAM_HTML_TAG =
+  /<\/?(?:b|strong|i|em|u|ins|s|strike|del|span|tg-spoiler|a|tg-emoji|tg-time|code|pre|blockquote)\b/i;
+
 /** True when the text already contains a tag the shop composer accepts. */
 export function hasTelegramHtml(text) {
-  return /<\/?(?:b|strong|i|em|u|ins|s|strike|del|tg-spoiler|a|tg-emoji|tg-time|code|pre|blockquote)\b/i.test(
-    String(text || ""),
-  );
+  return TELEGRAM_HTML_TAG.test(String(text || ""));
 }
+
+const SPOILER_SPAN =
+  /<span\b([^>]*?)\bclass\s*=\s*(?:"tg-spoiler"|'tg-spoiler')[^>]*>([\s\S]*?)<\/span>/gi;
 
 /** Map Telegram's long tags onto the short tags the seller dashboard inserts. */
 export function sellerHtml(html) {
-  return String(html || "").replace(/<\/?([a-z]+)(\s[^>]*)?>/gi, (tag, name, attrs = "") => {
-    const lower = name.toLowerCase();
-    const mapped = SELLER_TAG[lower] || lower;
-    return tag.startsWith("</") ? `</${mapped}>` : `<${mapped}${attrs}>`;
-  });
+  return String(html || "")
+    .replace(SPOILER_SPAN, "<tg-spoiler>$2</tg-spoiler>")
+    .replace(/<\/?([a-z]+)(\s[^>]*)?>/gi, (tag, name, attrs = "") => {
+      const lower = name.toLowerCase();
+      const mapped = SELLER_TAG[lower] || lower;
+      return tag.startsWith("</") ? `</${mapped}>` : `<${mapped}${attrs}>`;
+    });
 }
 
 const ESCAPE_MAP = {
@@ -401,8 +409,24 @@ function delimiterFor(entity, text) {
   if (entityType === "custom_emoji") {
     return [`<tg-emoji emoji-id="${escapeHtml(String(entity.custom_emoji_id ?? ""))}">`, "</tg-emoji>"];
   }
+  if (entityType === "date_time") {
+    const unix = Number(entity.unix_time);
+    if (!Number.isInteger(unix)) {
+      return null;
+    }
+    const format = dateTimeFormat(entity.date_time_format);
+    const formatAttr = format ? ` format="${format}"` : "";
+    return [`<tg-time unix="${unix}"${formatAttr}>`, "</tg-time>"];
+  }
 
   return null;
+}
+
+const DATE_TIME_FORMAT = /^(?:r|w?[dD]?[tT]?)$/;
+
+function dateTimeFormat(value) {
+  const format = String(value ?? "");
+  return DATE_TIME_FORMAT.test(format) ? format : "";
 }
 
 function entityText(text, entity) {

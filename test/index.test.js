@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import worker from "../src/index.js";
+import worker, { DailyQuotaLimiter } from "../src/index.js";
 
 function telegramRequest(message) {
   return new Request("https://example.com/telegram", {
@@ -249,7 +249,7 @@ test("/decode without HTML asks for markup", async () => {
 
   assert.equal(response.status, 200);
   const payload = await response.json();
-  assert.equal(payload.text, "Paste the shop HTML after /decode. Custom emoji is optional.\n\nExample:\n/decode <b>Welcome</b>\n/decode <tg-emoji emoji-id=\"123\">😀</tg-emoji>");
+  assert.equal(payload.text, "Paste the Telegram HTML after /decode. Custom emoji is optional.\n\nExample:\n/decode <b>Welcome</b>\n/decode <tg-emoji emoji-id=\"123\">😀</tg-emoji>");
   assert.equal(payload.parse_mode, undefined);
 });
 
@@ -301,11 +301,11 @@ test("the first update registers encode and decode in the command menu", async (
     );
     assert.equal(
       menuCall.body.commands.find((command) => command.command === "encode").description,
-      "Turn a message into shop HTML",
+      "Turn a message into Telegram HTML",
     );
     assert.equal(
       menuCall.body.commands.find((command) => command.command === "decode").description,
-      "Render shop HTML as a message",
+      "Render Telegram HTML as a message",
     );
     assert.deepEqual(payload.reply_markup, {
       keyboard: [[{ text: "Encode" }, { text: "Decode" }]],
@@ -341,7 +341,87 @@ test("Encode and Decode keyboard buttons show the command prompts", async () => 
 
   const decodeResponse = await worker.fetch(telegramRequest({ text: "Decode" }), workerEnv);
   const decodePayload = await decodeResponse.json();
-  assert.match(decodePayload.text, /Paste the shop HTML after \/decode/);
+  assert.match(decodePayload.text, /Paste the Telegram HTML after \/decode/);
+});
+
+test("/start omits a personal contact when SUPPORT_CONTACT is unset", async () => {
+  const response = await worker.fetch(telegramRequest({ text: "/start" }), workerEnv);
+  const payload = await response.json();
+  assert.equal(response.status, 200);
+  assert.doesNotMatch(payload.text, /@\w+/);
+  assert.match(payload.text, /Need help\? Send \/help\./);
+  assert.doesNotMatch(payload.text, / or ask /);
+});
+
+test("/start names a valid SUPPORT_CONTACT", async () => {
+  const response = await worker.fetch(telegramRequest({ text: "/start" }), {
+    ...workerEnv,
+    SUPPORT_CONTACT: "@manhjisme",
+  });
+  const payload = await response.json();
+  assert.equal(response.status, 200);
+  assert.match(payload.text, /Need help\? Send \/help or ask @manhjisme\./);
+  assert.equal(payload.parse_mode, undefined);
+
+  const helpResponse = await worker.fetch(telegramRequest({ text: "/help" }), {
+    ...workerEnv,
+    SUPPORT_CONTACT: "https://t.me/manhjisme",
+  });
+  const helpPayload = await helpResponse.json();
+  assert.match(helpPayload.text, /Questions: ask https:\/\/t\.me\/manhjisme\./);
+});
+
+test("an invalid SUPPORT_CONTACT is ignored", async () => {
+  const response = await worker.fetch(telegramRequest({ text: "/start" }), {
+    ...workerEnv,
+    SUPPORT_CONTACT: "<b>@not a contact</b>",
+  });
+  const payload = await response.json();
+  assert.equal(response.status, 200);
+  assert.doesNotMatch(payload.text, /not a contact/);
+  assert.doesNotMatch(payload.text, / or ask /);
+  assert.match(payload.text, /Need help\? Send \/help\./);
+});
+
+test("an invalid QUOTA_TIME_ZONE still lets the bot reply", async () => {
+  const stored = new Map();
+  const limiter = new DailyQuotaLimiter(
+    {
+      storage: {
+        async get(keys) {
+          const result = new Map();
+          for (const key of keys) {
+            if (stored.has(key)) {
+              result.set(key, stored.get(key));
+            }
+          }
+          return result;
+        },
+        async put(entries) {
+          for (const [key, value] of Object.entries(entries)) {
+            stored.set(key, value);
+          }
+        },
+      },
+    },
+    {},
+  );
+  const env = {
+    ...workerEnv,
+    DAILY_REQUEST_LIMIT: "10000",
+    QUOTA_TIME_ZONE: "Not/A_Zone",
+    DAILY_QUOTA_LIMITER: {
+      getByName() {
+        return limiter;
+      },
+    },
+  };
+
+  const response = await worker.fetch(telegramRequest({ text: "/start" }), env);
+  const payload = await response.json();
+  assert.equal(response.status, 200);
+  assert.match(payload.text, /\/encode/);
+  assert.match(stored.get("dayKey"), /^\d{4}-\d{2}-\d{2}$/);
 });
 
 test("/encode converts formatted text with no custom emoji", async () => {

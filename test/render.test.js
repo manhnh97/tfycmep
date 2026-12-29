@@ -36,13 +36,102 @@ test("hasTelegramHtml accepts shop tags and ignores plain text", () => {
 
 test("sellerHtml maps long Telegram tags onto the shop tags", () => {
   assert.equal(
-    sellerHtml("<strong>Hi</strong> <em>there</em> <del>old</del> <ins>new</ins>"),
-    "<b>Hi</b> <i>there</i> <s>old</s> <u>new</u>",
+    sellerHtml("<strong>Hi</strong> <em>there</em> <del>old</del> <ins>new</ins> <strike>gone</strike>"),
+    "<b>Hi</b> <i>there</i> <s>old</s> <u>new</u> <s>gone</s>",
   );
   assert.equal(
-    sellerHtml('<tg-emoji emoji-id="123">😀</tg-emoji>'),
-    '<tg-emoji emoji-id="123">😀</tg-emoji>',
+    sellerHtml('<span class="tg-spoiler">secret</span>'),
+    "<tg-spoiler>secret</tg-spoiler>",
   );
+  assert.equal(
+    sellerHtml('<span class="other">keep</span>'),
+    '<span class="other">keep</span>',
+  );
+  assert.equal(
+    sellerHtml('<tg-emoji emoji-id="123">id</tg-emoji>'),
+    '<tg-emoji emoji-id="123">id</tg-emoji>',
+  );
+  assert.equal(
+    sellerHtml('<tg-time unix="1647531900" format="wDT">22:45</tg-time>'),
+    '<tg-time unix="1647531900" format="wDT">22:45</tg-time>',
+  );
+});
+
+test("buildReply covers every HTML formatting entity", () => {
+  const cases = [
+    [{ type: "bold", offset: 0, length: 4 }, "<b>text</b>"],
+    [{ type: "italic", offset: 0, length: 4 }, "<i>text</i>"],
+    [{ type: "underline", offset: 0, length: 4 }, "<u>text</u>"],
+    [{ type: "strikethrough", offset: 0, length: 4 }, "<s>text</s>"],
+    [{ type: "spoiler", offset: 0, length: 4 }, "<tg-spoiler>text</tg-spoiler>"],
+    [{ type: "code", offset: 0, length: 4 }, "<code>text</code>"],
+    [{ type: "pre", offset: 0, length: 4 }, "<pre><code>text</code></pre>"],
+    [
+      { type: "pre", offset: 0, length: 4, language: "python" },
+      '<pre><code class="language-python">text</code></pre>',
+    ],
+    [{ type: "blockquote", offset: 0, length: 4 }, "<blockquote>text</blockquote>"],
+    [{ type: "expandable_blockquote", offset: 0, length: 4 }, "<blockquote expandable>text</blockquote>"],
+    [{ type: "email", offset: 0, length: 4 }, '<a href="mailto:text">text</a>'],
+    [{ type: "phone_number", offset: 0, length: 4 }, '<a href="tel:text">text</a>'],
+    [{ type: "url", offset: 0, length: 4 }, '<a href="text">text</a>'],
+    [{ type: "text_link", offset: 0, length: 4, url: "https://example.com" }, '<a href="https://example.com">text</a>'],
+    [
+      { type: "text_mention", offset: 0, length: 4, user: { id: 42 } },
+      '<a href="tg://user?id=42">text</a>',
+    ],
+    [
+      { type: "custom_emoji", offset: 0, length: 4, custom_emoji_id: "5368324170671202286" },
+      '<tg-emoji emoji-id="5368324170671202286">text</tg-emoji>',
+    ],
+    [
+      { type: "date_time", offset: 0, length: 4, unix_time: 1647531900, date_time_format: "wDT" },
+      '<tg-time unix="1647531900" format="wDT">text</tg-time>',
+    ],
+    [
+      { type: "date_time", offset: 0, length: 4, unix_time: 1647531900 },
+      '<tg-time unix="1647531900">text</tg-time>',
+    ],
+  ];
+
+  for (const [entity, html] of cases) {
+    assert.equal(buildReply("text", [entity]), html);
+  }
+});
+
+test("buildReply leaves non-formatting entities as plain text", () => {
+  for (const type of ["mention", "hashtag", "cashtag", "bot_command", "bank_card_number", "ton_address"]) {
+    assert.equal(buildReply("@shop", [{ type, offset: 0, length: 5 }]), "@shop");
+  }
+  assert.equal(
+    buildReply("later", [{ type: "date_time", offset: 0, length: 5, unix_time: "soon", date_time_format: "nope" }]),
+    "later",
+  );
+});
+
+test("hasTelegramHtml recognizes every documented formatting tag", () => {
+  for (const sample of [
+    "<b>x</b>",
+    "<strong>x</strong>",
+    "<i>x</i>",
+    "<em>x</em>",
+    "<u>x</u>",
+    "<ins>x</ins>",
+    "<s>x</s>",
+    "<strike>x</strike>",
+    "<del>x</del>",
+    '<span class="tg-spoiler">x</span>',
+    "<tg-spoiler>x</tg-spoiler>",
+    '<a href="https://example.com">x</a>',
+    '<tg-emoji emoji-id="1">x</tg-emoji>',
+    '<tg-time unix="1">x</tg-time>',
+    "<code>x</code>",
+    "<pre>x</pre>",
+    "<blockquote>x</blockquote>",
+    "<blockquote expandable>x</blockquote>",
+  ]) {
+    assert.equal(hasTelegramHtml(sample), true, sample);
+  }
 });
 
 test("hasTgEmojiHtml detects premium emoji markup", () => {
